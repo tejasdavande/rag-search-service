@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { setupApp } from '../src/setup-app';
+import { dropChunkIndexes } from './drop-chunk-index';
 
 describe('Health (e2e)', () => {
   let app: INestApplication;
@@ -17,6 +18,7 @@ describe('Health (e2e)', () => {
 
   afterAll(async () => {
     await app.close();
+    await dropChunkIndexes(process.env.CHUNKS_INDEX!);
   });
 
   it('reports the elasticsearch cluster status', async () => {

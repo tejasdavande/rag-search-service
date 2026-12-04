@@ -1,5 +1,15 @@
 import { plainToInstance } from 'class-transformer';
-import { IsNotEmpty, IsNumber, IsOptional, IsString, Matches, validateSync } from 'class-validator';
+import {
+  IsInt,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  Min,
+  validateSync,
+} from 'class-validator';
 
 class EnvironmentVariables {
   @IsNumber()
@@ -13,6 +23,15 @@ class EnvironmentVariables {
   @IsNotEmpty()
   @IsString()
   ELASTICSEARCH_API_KEY?: string;
+
+  @IsString()
+  @Matches(/^[a-z0-9][a-z0-9_-]{0,99}$/)
+  CHUNKS_INDEX: string = 'chunks';
+
+  @IsInt()
+  @Min(1)
+  @Max(4096)
+  EMBEDDING_DIMENSIONS: number = 1536;
 }
 
 export function validate(config: Record<string, unknown>): EnvironmentVariables {
