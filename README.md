@@ -21,6 +21,7 @@ Elasticsearch holds the chunks, their embeddings and the BM25 index. The API tal
 Modules:
 
 - `elasticsearch`: the shared client (`ELASTICSEARCH_URL`, optional `ELASTICSEARCH_API_KEY`, 10s request timeout, 2 retries).
+- `chunking`: the two chunking strategies (plain functions, no Elasticsearch).
 - `chunks`: the chunk index (`ChunkIndexService`).
 - `health`: `GET /health`.
 - `config`: environment validation at boot.
@@ -35,10 +36,20 @@ The app reads and writes chunks through an alias, `CHUNKS_INDEX` (default `chunk
 
 On boot the app creates the index and alias if the alias doesn't exist yet, in the background, so it still boots while Elasticsearch is down. It retries every 5s and warns once per outage. Several instances can start at once: the ones that lose the create race carry on. If the existing index has different embedding dims than `EMBEDDING_DIMENSIONS`, it logs an error and stops, because every write would fail. The fix is a new index, not a retry.
 
+### Chunking
+
+Two strategies, so retrieval quality can be compared between them. Both take `maxTokens` and `overlapTokens`, and both count tokens with OpenAI's `cl100k_base` encoding (`js-tiktoken`), the one the embedding model uses, so a chunk's size is measured the way the embedding API measures it.
+
+- `fixed` (`src/chunking/fixed-window.chunker.ts`): ignores structure. It packs whole words into windows of at most `maxTokens`, and each window starts with the last words of the previous one, up to `overlapTokens`.
+- `heading` (`src/chunking/markdown-heading.chunker.ts`): parses Markdown with `markdown-it` (CommonMark) and splits it into sections at headings. Each chunk keeps its heading path (e.g. `Guide > Install > Docker`). A section that's too big splits between blocks (paragraphs, lists, code fences, tables), and only a single block that alone exceeds `maxTokens` splits between words. Chunks are sliced from the original source lines, so code and tables keep their formatting, and a `#` comment inside a code fence isn't a heading. A heading with no text of its own before the next heading makes no chunk, only a part of its children's paths.
+
+In both, overlap only carries whole units, never the whole previous chunk, and shrinks when the next unit needs the room, so no chunk goes over `maxTokens`. A single word longer than `maxTokens` (a base64 blob, a minified line) is cut in halves until each piece fits. Special-token text such as `<|endoftext|>` inside a document is counted as plain text (`js-tiktoken` throws on it by default).
+
 ## Tech stack
 
 - Node.js 22, TypeScript, NestJS 11
 - Elasticsearch 9.5
+- markdown-it, js-tiktoken
 - Jest + supertest
 - Docker, Docker Compose, GitHub Actions
 
