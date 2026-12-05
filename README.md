@@ -24,6 +24,7 @@ Modules:
 - `chunking`: the two chunking strategies (plain functions, no Elasticsearch).
 - `chunks`: the chunk index (`ChunkIndexService`).
 - `embeddings`: turns text into vectors through OpenAI (`EmbeddingService`).
+- `documents`: ingestion (`POST /documents/markdown`).
 - `health`: `GET /health`.
 - `config`: environment validation at boot.
 
@@ -54,6 +55,21 @@ In both, overlap only carries whole units, never the whole previous chunk, and s
 - The SDK retries 429s, 5xx and connection errors 3 times with backoff, with a 30s timeout per request. Anything left over becomes an `EmbeddingFailedError`, so callers don't depend on SDK error types.
 - `OPENAI_BASE_URL` points the client at any OpenAI-compatible endpoint. The tests use it to run against a small fake server (`test/fake-openai.ts`) that hashes words into vector buckets, so similar texts get similar vectors and no real API key is needed.
 
+### Ingestion
+
+`POST /documents/markdown` takes `{source, title?, content}` and:
+
+1. Strips YAML frontmatter at the start of `content`. The title is `title` if given, else the first top-level `#` heading, else `source`.
+2. Chunks the body with both strategies (`fixed` and `heading`, 512 tokens max, 64 tokens overlap), so every document can be searched either way and the two can be compared.
+3. Embeds every chunk as `title`, heading path and content joined by blank lines, so a short section like "Rotate the keys monthly" still carries what it's about.
+4. Writes the chunks with one bulk request (`require_alias`, `refresh=wait_for`), then deletes the document's chunks at positions past the new count for each strategy.
+
+The document id is the first 32 hex chars of `sha256(source)`, and each chunk's `_id` is `<documentId>-<strategy>-<position>`. Sending the same `source` again overwrites its chunks in place and removes the leftovers, so a re-ingest replaces the document instead of duplicating it. Embedding happens before anything is written, so a failed embedding call leaves the previous version untouched. The response is `{documentId, source, title, chunks: {fixed, heading}}` and the chunks are searchable when it returns.
+
+The JSON body limit is 2 MB (Express defaults to 100 kB), and `content` is capped at 1,000,000 characters.
+
+Elasticsearch 9 leaves `dense_vector` values out of `_source` by default. Pass `_source_exclude_vectors: false` on a search to get them back.
+
 ## Tech stack
 
 - Node.js 22, TypeScript, NestJS 11
@@ -65,9 +81,10 @@ In both, overlap only carries whole units, never the whole previous chunk, and s
 
 ## API
 
-| Method | Path      | Description                                                                                                      |
-| ------ | --------- | ---------------------------------------------------------------------------------------------------------------- |
-| GET    | `/health` | `{status, elasticsearch}` with the cluster status (`green`/`yellow`). 503 when the cluster is red or unreachable. |
+| Method | Path                  | Description                                                                                                                                                                                                       |
+| ------ | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/health`             | `{status, elasticsearch}` with the cluster status (`green`/`yellow`). 503 when the cluster is red or unreachable.                                                                                                 |
+| POST   | `/documents/markdown` | Ingests a Markdown document `{source, title?, content}`. 201 with the document id and chunk counts. 400 on a bad body, 422 when there's no text, 502 when embedding fails, 503 when Elasticsearch is unavailable. |
 
 The health check asks the cluster with a 1s timeout and no retries, so it answers quickly while Elasticsearch is down. The app boots even when Elasticsearch is down.
 

@@ -1,5 +1,5 @@
-import { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { Client, errors } from '@elastic/elasticsearch';
 import { AppModule } from '../src/app.module';
@@ -38,7 +38,7 @@ function serviceFor(client: Client, alias: string, dimensions: number) {
 }
 
 describe('Chunk index (e2e)', () => {
-  let app: INestApplication;
+  let app: NestExpressApplication;
   let client: Client;
   const alias = process.env.CHUNKS_INDEX!;
   const raceAlias = `${alias}-race`;
@@ -46,7 +46,7 @@ describe('Chunk index (e2e)', () => {
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
 
-    app = moduleRef.createNestApplication();
+    app = moduleRef.createNestApplication<NestExpressApplication>();
     setupApp(app);
     await app.init();
     client = app.get(Client);
