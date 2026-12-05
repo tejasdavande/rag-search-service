@@ -5,6 +5,7 @@ describe('validate', () => {
   const base = {
     PORT: '3000',
     ELASTICSEARCH_URL: 'http://localhost:9200',
+    OPENAI_API_KEY: 'sk-test',
   };
 
   it('converts PORT to a number', () => {
@@ -49,5 +50,23 @@ describe('validate', () => {
     expect(() => validate({ ...base, CHUNKS_INDEX: '_chunks' })).toThrow();
     expect(() => validate({ ...base, CHUNKS_INDEX: 'chunks*' })).toThrow();
     expect(() => validate({ ...base, CHUNKS_INDEX: '' })).toThrow();
+  });
+
+  it('requires OPENAI_API_KEY', () => {
+    expect(() => validate({ ...base, OPENAI_API_KEY: undefined })).toThrow();
+    expect(() => validate({ ...base, OPENAI_API_KEY: '' })).toThrow();
+  });
+
+  it('takes an optional OPENAI_BASE_URL with a path', () => {
+    expect(validate(base).OPENAI_BASE_URL).toBeUndefined();
+    expect(validate({ ...base, OPENAI_BASE_URL: 'http://localhost:8080/v1' }).OPENAI_BASE_URL).toBe(
+      'http://localhost:8080/v1'
+    );
+    expect(() => validate({ ...base, OPENAI_BASE_URL: 'localhost:8080/v1' })).toThrow();
+  });
+
+  it('defaults EMBEDDING_MODEL to text-embedding-3-small', () => {
+    expect(validate(base).EMBEDDING_MODEL).toBe('text-embedding-3-small');
+    expect(() => validate({ ...base, EMBEDDING_MODEL: 'bad model' })).toThrow();
   });
 });

@@ -39,6 +39,7 @@
     "class-validator": "^0.15.1",
     "js-tiktoken": "^1.0.21",
     "markdown-it": "^15.0.3",
+    "openai": "^7.71.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2"
   },

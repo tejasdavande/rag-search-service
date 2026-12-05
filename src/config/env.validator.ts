@@ -32,6 +32,19 @@ class EnvironmentVariables {
   @Min(1)
   @Max(4096)
   EMBEDDING_DIMENSIONS: number = 1536;
+
+  @IsString()
+  @IsNotEmpty()
+  OPENAI_API_KEY: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^https?:\/\/[^\s/]+(\/[^\s]*)?$/)
+  OPENAI_BASE_URL?: string;
+
+  @IsString()
+  @Matches(/^[A-Za-z0-9._:-]{1,100}$/)
+  EMBEDDING_MODEL: string = 'text-embedding-3-small';
 }
 
 export function validate(config: Record<string, unknown>): EnvironmentVariables {

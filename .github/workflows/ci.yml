@@ -26,6 +26,7 @@ jobs:
     env:
       PORT: 3000
       ELASTICSEARCH_URL: http://localhost:9200
+      OPENAI_API_KEY: sk-test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

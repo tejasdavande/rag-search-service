@@ -23,6 +23,7 @@ Modules:
 - `elasticsearch`: the shared client (`ELASTICSEARCH_URL`, optional `ELASTICSEARCH_API_KEY`, 10s request timeout, 2 retries).
 - `chunking`: the two chunking strategies (plain functions, no Elasticsearch).
 - `chunks`: the chunk index (`ChunkIndexService`).
+- `embeddings`: turns text into vectors through OpenAI (`EmbeddingService`).
 - `health`: `GET /health`.
 - `config`: environment validation at boot.
 
@@ -45,10 +46,19 @@ Two strategies, so retrieval quality can be compared between them. Both take `ma
 
 In both, overlap only carries whole units, never the whole previous chunk, and shrinks when the next unit needs the room, so no chunk goes over `maxTokens`. A single word longer than `maxTokens` (a base64 blob, a minified line) is cut in halves until each piece fits. Special-token text such as `<|endoftext|>` inside a document is counted as plain text (`js-tiktoken` throws on it by default).
 
+### Embeddings
+
+`EmbeddingService.embed(texts)` returns one vector per text, in input order, from OpenAI's embeddings API (`openai` SDK, `EMBEDDING_MODEL`, default `text-embedding-3-small`). It asks for `EMBEDDING_DIMENSIONS` dims, the same setting as the index mapping, so the vectors always fit the index. A response with the wrong number of vectors or the wrong size fails instead of reaching Elasticsearch.
+
+- Texts go in batches of at most 256 inputs and 100k tokens (OpenAI allows 2048 inputs and 300k tokens per request). Batches are sent one after another, which is gentler on rate limits. A text must have 1-8191 tokens, the model's input limit.
+- The SDK retries 429s, 5xx and connection errors 3 times with backoff, with a 30s timeout per request. Anything left over becomes an `EmbeddingFailedError`, so callers don't depend on SDK error types.
+- `OPENAI_BASE_URL` points the client at any OpenAI-compatible endpoint. The tests use it to run against a small fake server (`test/fake-openai.ts`) that hashes words into vector buckets, so similar texts get similar vectors and no real API key is needed.
+
 ## Tech stack
 
 - Node.js 22, TypeScript, NestJS 11
 - Elasticsearch 9.5
+- OpenAI embeddings (`openai` SDK)
 - markdown-it, js-tiktoken
 - Jest + supertest
 - Docker, Docker Compose, GitHub Actions
@@ -80,7 +90,7 @@ npm test
 npm run test:e2e
 ```
 
-The e2e suite boots the real app against Elasticsearch, so it needs `PORT` and `ELASTICSEARCH_URL` set (for example from `.env`, with Elasticsearch running). Each suite gets a random `CHUNKS_INDEX` (`test/setup-env.ts`) and drops its index afterwards, so suites running in parallel don't share chunks. CI runs lint, the prettier check, the build, unit tests and e2e tests against an Elasticsearch service container.
+The e2e suite boots the real app against Elasticsearch, so it needs `PORT`, `ELASTICSEARCH_URL` and `OPENAI_API_KEY` (any value) set (for example from `.env`, with Elasticsearch running). Each suite gets a random `CHUNKS_INDEX` (`test/setup-env.ts`) and drops its index afterwards, so suites running in parallel don't share chunks. CI runs lint, the prettier check, the build, unit tests and e2e tests against an Elasticsearch service container.
 
 ## License
 
