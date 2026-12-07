@@ -1,8 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Client } from '@elastic/elasticsearch';
-import { CHUNK_STRATEGIES, ChunkRecord } from './chunk-record';
+import { Client, estypes } from '@elastic/elasticsearch';
+import { ChunkHit, StoredChunk } from './chunk-hit';
+import { CHUNK_STRATEGIES, ChunkRecord, ChunkStrategy } from './chunk-record';
 import { ChunkWriteError } from './chunk-write.error';
+
+export const TEXT_SEARCH_FIELDS = ['title^2', 'heading_path^2', 'content'];
+export const MIN_NUM_CANDIDATES = 100;
 
 @Injectable()
 export class ChunkRepository {
@@ -58,4 +62,41 @@ export class ChunkRepository {
       },
     });
   }
+
+  async searchText(text: string, strategy: ChunkStrategy, size: number): Promise<ChunkHit[]> {
+    const result = await this.client.search<StoredChunk>({
+      index: this.alias,
+      size,
+      _source: { excludes: ['embedding'] },
+      query: {
+        bool: {
+          must: { multi_match: { query: text, fields: TEXT_SEARCH_FIELDS } },
+          filter: [{ term: { strategy } }],
+        },
+      },
+    });
+
+    return toHits(result.hits.hits);
+  }
+
+  async searchVector(vector: number[], strategy: ChunkStrategy, k: number): Promise<ChunkHit[]> {
+    const result = await this.client.search<StoredChunk>({
+      index: this.alias,
+      size: k,
+      _source: { excludes: ['embedding'] },
+      knn: {
+        field: 'embedding',
+        query_vector: vector,
+        k,
+        num_candidates: Math.max(MIN_NUM_CANDIDATES, k * 2),
+        filter: { term: { strategy } },
+      },
+    });
+
+    return toHits(result.hits.hits);
+  }
+}
+
+function toHits(hits: estypes.SearchHit<StoredChunk>[]): ChunkHit[] {
+  return hits.map((hit) => ({ id: hit._id!, score: hit._score!, chunk: hit._source! }));
 }
