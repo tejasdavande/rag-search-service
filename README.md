@@ -25,6 +25,7 @@ Modules:
 - `chunks`: the chunk index (`ChunkIndexService`).
 - `embeddings`: turns text into vectors through OpenAI (`EmbeddingService`).
 - `documents`: ingestion (`POST /documents/markdown`).
+- `search`: hybrid search (`POST /search`).
 - `health`: `GET /health`.
 - `config`: environment validation at boot.
 
@@ -70,6 +71,19 @@ The JSON body limit is 2 MB (Express defaults to 100 kB), and `content` is cappe
 
 Elasticsearch 9 leaves `dense_vector` values out of `_source` by default. Pass `_source_exclude_vectors: false` on a search to get them back.
 
+### Search
+
+`POST /search` takes `{query, strategy?, mode?, limit?}` and returns the best matching chunks with their document, heading path, content and score.
+
+- `strategy` (`heading` by default, or `fixed`) picks which chunker's chunks to search. Every document is indexed both ways, so one search never returns the same text twice from the two chunkers.
+- `mode` is `hybrid` (default), `bm25` or `knn`. `bm25` is a `multi_match` over `title` and `heading_path` (both boosted 2x) and `content`. `knn` embeds the query and asks for the nearest chunk vectors (`num_candidates` at least 100). `bm25` never calls the embedding API, so it still works while the provider is down.
+- `hybrid` runs both at once, takes the top 50 of each, and merges them with reciprocal rank fusion: each chunk scores `1 / (60 + rank)` in every list it appears in, and the scores add up. Fusion only uses ranks, because BM25 scores and cosine similarities aren't on the same scale. A chunk near the top of both lists beats one that only one search found, and a chunk only one search found is still kept, so a query whose words appear nowhere still gets the nearest vectors.
+- `limit` is 1-50, 10 by default. `score` is the fused score in `hybrid` mode and the Elasticsearch score in the other two.
+
+The fusion runs in the app (`src/search/reciprocal-rank-fusion.ts`), not in Elasticsearch. Elasticsearch's own `rrf` retriever needs a paid license, and on the basic license it answers 403 (`current license is non-compliant for [Reciprocal Rank Fusion (RRF)]`).
+
+Errors: 400 on a bad body, 502 when the query can't be embedded (`hybrid` and `knn`), 503 when Elasticsearch is unavailable. Search requests use the client's 2 retries, so with Elasticsearch down the 503 takes a few seconds.
+
 ## Tech stack
 
 - Node.js 22, TypeScript, NestJS 11
@@ -85,6 +99,7 @@ Elasticsearch 9 leaves `dense_vector` values out of `_source` by default. Pass `
 | ------ | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `/health`             | `{status, elasticsearch}` with the cluster status (`green`/`yellow`). 503 when the cluster is red or unreachable.                                                                                                 |
 | POST   | `/documents/markdown` | Ingests a Markdown document `{source, title?, content}`. 201 with the document id and chunk counts. 400 on a bad body, 422 when there's no text, 502 when embedding fails, 503 when Elasticsearch is unavailable. |
+| POST   | `/search`             | Searches chunks `{query, strategy?, mode?, limit?}` (see Search). 200 with `{query, strategy, mode, results}`. 400 on a bad body, 502 when the query can't be embedded, 503 when Elasticsearch is unavailable.    |
 
 The health check asks the cluster with a 1s timeout and no retries, so it answers quickly while Elasticsearch is down. The app boots even when Elasticsearch is down.
 

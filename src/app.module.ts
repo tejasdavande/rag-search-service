@@ -5,6 +5,7 @@ import { ChunksModule } from './chunks/chunks.module';
 import { DocumentsModule } from './documents/documents.module';
 import { ElasticsearchModule } from './elasticsearch/elasticsearch.module';
 import { HealthModule } from './health/health.module';
+import { SearchModule } from './search/search.module';
 
 @Module({
   imports: [
@@ -12,6 +13,7 @@ import { HealthModule } from './health/health.module';
     ElasticsearchModule,
     ChunksModule,
     DocumentsModule,
+    SearchModule,
     HealthModule,
   ],
 })
