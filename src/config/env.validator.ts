@@ -45,6 +45,20 @@ class EnvironmentVariables {
   @IsString()
   @Matches(/^[A-Za-z0-9._:-]{1,100}$/)
   EMBEDDING_MODEL: string = 'text-embedding-3-small';
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^https?:\/\/[^\s/]+(\/[^\s]*)?$/)
+  RERANK_URL?: string;
+
+  @IsOptional()
+  @IsNotEmpty()
+  @IsString()
+  RERANK_API_KEY?: string;
+
+  @IsString()
+  @Matches(/^[A-Za-z0-9._:/-]{1,100}$/)
+  RERANK_MODEL: string = 'rerank-v3.5';
 }
 
 export function validate(config: Record<string, unknown>): EnvironmentVariables {

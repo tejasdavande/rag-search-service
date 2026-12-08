@@ -69,4 +69,27 @@ describe('validate', () => {
     expect(validate(base).EMBEDDING_MODEL).toBe('text-embedding-3-small');
     expect(() => validate({ ...base, EMBEDDING_MODEL: 'bad model' })).toThrow();
   });
+
+  it('leaves reranking off unless RERANK_URL is set', () => {
+    const env = validate(base);
+
+    expect(env.RERANK_URL).toBeUndefined();
+    expect(env.RERANK_API_KEY).toBeUndefined();
+    expect(env.RERANK_MODEL).toBe('rerank-v3.5');
+  });
+
+  it('takes a RERANK_URL with a path, a non-empty RERANK_API_KEY and a model id with slashes', () => {
+    const env = validate({
+      ...base,
+      RERANK_URL: 'https://api.cohere.com/v2',
+      RERANK_API_KEY: 'key',
+      RERANK_MODEL: 'BAAI/bge-reranker-v2-m3',
+    });
+
+    expect(env.RERANK_URL).toBe('https://api.cohere.com/v2');
+    expect(env.RERANK_MODEL).toBe('BAAI/bge-reranker-v2-m3');
+    expect(() => validate({ ...base, RERANK_URL: 'api.cohere.com/v2' })).toThrow();
+    expect(() => validate({ ...base, RERANK_API_KEY: '' })).toThrow();
+    expect(() => validate({ ...base, RERANK_MODEL: 'bad model' })).toThrow();
+  });
 });
