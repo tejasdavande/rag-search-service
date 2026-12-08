@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import OpenAI from 'openai';
@@ -5,6 +6,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { ChunkIndexService } from '../src/chunks/chunk-index.service';
 import { documentIdFor } from '../src/documents/document-ingestion.service';
+import { RerankService } from '../src/reranking/rerank.service';
 import { setupApp } from '../src/setup-app';
 import { dropChunkIndexes } from './drop-chunk-index';
 import { FakeOpenAi } from './fake-openai';
@@ -56,6 +58,13 @@ describe('Search (e2e)', () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(OpenAI)
       .useValue(new OpenAI({ apiKey: 'sk-test', baseURL: fake.baseUrl, maxRetries: 0 }))
+      .overrideProvider(RerankService)
+      .useValue(
+        new RerankService({
+          get: () => undefined,
+          getOrThrow: () => 'rerank-v3.5',
+        } as unknown as ConfigService)
+      )
       .compile();
 
     app = moduleRef.createNestApplication<NestExpressApplication>();
@@ -87,6 +96,7 @@ describe('Search (e2e)', () => {
       query: 'how do I rotate the api keys',
       strategy: 'heading',
       mode: 'hybrid',
+      reranked: false,
     });
     const results = res.body.results as SearchResult[];
     expect(results[0]).toEqual({

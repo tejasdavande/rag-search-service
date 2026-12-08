@@ -25,7 +25,8 @@ Modules:
 - `chunks`: the chunk index (`ChunkIndexService`).
 - `embeddings`: turns text into vectors through OpenAI (`EmbeddingService`).
 - `documents`: ingestion (`POST /documents/markdown`).
-- `search`: hybrid search (`POST /search`).
+- `reranking`: an optional cross-encoder reranker behind a Cohere-compatible API (`RerankService`).
+- `search`: hybrid search with optional reranking (`POST /search`).
 - `health`: `GET /health`.
 - `config`: environment validation at boot.
 
@@ -73,16 +74,28 @@ Elasticsearch 9 leaves `dense_vector` values out of `_source` by default. Pass `
 
 ### Search
 
-`POST /search` takes `{query, strategy?, mode?, limit?}` and returns the best matching chunks with their document, heading path, content and score.
+`POST /search` takes `{query, strategy?, mode?, limit?, rerank?}` and returns the best matching chunks with their document, heading path, content and score, plus `reranked` to say whether a reranker ordered them.
 
 - `strategy` (`heading` by default, or `fixed`) picks which chunker's chunks to search. Every document is indexed both ways, so one search never returns the same text twice from the two chunkers.
 - `mode` is `hybrid` (default), `bm25` or `knn`. `bm25` is a `multi_match` over `title` and `heading_path` (both boosted 2x) and `content`. `knn` embeds the query and asks for the nearest chunk vectors (`num_candidates` at least 100). `bm25` never calls the embedding API, so it still works while the provider is down.
 - `hybrid` runs both at once, takes the top 50 of each, and merges them with reciprocal rank fusion: each chunk scores `1 / (60 + rank)` in every list it appears in, and the scores add up. Fusion only uses ranks, because BM25 scores and cosine similarities aren't on the same scale. A chunk near the top of both lists beats one that only one search found, and a chunk only one search found is still kept, so a query whose words appear nowhere still gets the nearest vectors.
-- `limit` is 1-50, 10 by default. `score` is the fused score in `hybrid` mode and the Elasticsearch score in the other two.
+- `limit` is 1-50, 10 by default. `score` is the reranker's relevance score when `reranked` is true, else the fused score in `hybrid` mode and the Elasticsearch score in the other two.
+- `rerank` (default `true`) only has an effect when a reranker is configured, see below. `false` skips it for one request.
 
 The fusion runs in the app (`src/search/reciprocal-rank-fusion.ts`), not in Elasticsearch. Elasticsearch's own `rrf` retriever needs a paid license, and on the basic license it answers 403 (`current license is non-compliant for [Reciprocal Rank Fusion (RRF)]`).
 
 Errors: 400 on a bad body, 502 when the query can't be embedded (`hybrid` and `knn`), 503 when Elasticsearch is unavailable. Search requests use the client's 2 retries, so with Elasticsearch down the 503 takes a few seconds.
+
+### Reranking
+
+BM25 and kNN both score a chunk without reading it next to the query: BM25 counts shared words, kNN compares two vectors made separately. A reranker (a cross-encoder) reads the query and each candidate together and scores how well the candidate answers it, which is slower but more accurate. So the service retrieves a wide set cheaply and lets the reranker order only that set.
+
+- Off unless `RERANK_URL` is set, so search works without a reranker account. When it's set, every search (in any mode) retrieves 50 candidates instead of `limit`, sends them to the reranker as title, heading path and content, and returns the reranker's top `limit`.
+- The client speaks the Cohere rerank API (`POST <RERANK_URL>/rerank` with `{model, query, documents, top_n}`, results as `{index, relevance_score}`). Cohere (`https://api.cohere.com/v2`, `rerank-v3.5`) and Jina (`https://api.jina.ai/v1`) both serve it, and so can a self-hosted reranker behind a compatible endpoint. `RERANK_API_KEY` is sent as a bearer token, `RERANK_MODEL` picks the model.
+- Each request has a 10s timeout and is retried twice (250 ms, then 500 ms) on 408, 429, 5xx and network errors. A response that isn't JSON, has no `results` or points at a document that wasn't sent is an error, not a silent reorder.
+- If reranking still fails, the search answers with the retrieval order and `reranked: false` instead of an error, and logs a warning. A slow or down reranker makes search worse, not unavailable.
+
+The tests run against `test/fake-reranker.ts`, a small server that scores each document by the share of the query's words it contains.
 
 ## Tech stack
 
@@ -95,11 +108,11 @@ Errors: 400 on a bad body, 502 when the query can't be embedded (`hybrid` and `k
 
 ## API
 
-| Method | Path                  | Description                                                                                                                                                                                                       |
-| ------ | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/health`             | `{status, elasticsearch}` with the cluster status (`green`/`yellow`). 503 when the cluster is red or unreachable.                                                                                                 |
-| POST   | `/documents/markdown` | Ingests a Markdown document `{source, title?, content}`. 201 with the document id and chunk counts. 400 on a bad body, 422 when there's no text, 502 when embedding fails, 503 when Elasticsearch is unavailable. |
-| POST   | `/search`             | Searches chunks `{query, strategy?, mode?, limit?}` (see Search). 200 with `{query, strategy, mode, results}`. 400 on a bad body, 502 when the query can't be embedded, 503 when Elasticsearch is unavailable.    |
+| Method | Path                  | Description                                                                                                                                                                                                                       |
+| ------ | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/health`             | `{status, elasticsearch}` with the cluster status (`green`/`yellow`). 503 when the cluster is red or unreachable.                                                                                                                 |
+| POST   | `/documents/markdown` | Ingests a Markdown document `{source, title?, content}`. 201 with the document id and chunk counts. 400 on a bad body, 422 when there's no text, 502 when embedding fails, 503 when Elasticsearch is unavailable.                 |
+| POST   | `/search`             | Searches chunks `{query, strategy?, mode?, limit?, rerank?}` (see Search). 200 with `{query, strategy, mode, reranked, results}`. 400 on a bad body, 502 when the query can't be embedded, 503 when Elasticsearch is unavailable. |
 
 The health check asks the cluster with a 1s timeout and no retries, so it answers quickly while Elasticsearch is down. The app boots even when Elasticsearch is down.
 

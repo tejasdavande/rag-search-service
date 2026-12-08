@@ -1,4 +1,14 @@
-import { IsIn, IsInt, IsNotEmpty, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { CHUNK_STRATEGIES, ChunkStrategy } from '../../chunks/chunk-record';
 import { SEARCH_MODES, SearchMode } from '../search-mode';
 
@@ -19,4 +29,7 @@ export class SearchChunksDto {
   @Min(1)
   @Max(50)
   limit: number = 10;
+
+  @IsBoolean()
+  rerank: boolean = true;
 }

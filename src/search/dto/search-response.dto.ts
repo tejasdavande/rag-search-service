@@ -30,5 +30,6 @@ export class SearchResponseDto {
   query: string;
   strategy: ChunkStrategy;
   mode: SearchMode;
+  reranked: boolean;
   results: SearchResultDto[];
 }
