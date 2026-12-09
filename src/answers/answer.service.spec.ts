@@ -3,7 +3,13 @@ import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
 import { ChunkHit } from '../chunks/chunk-hit';
 import { SearchService } from '../search/search.service';
-import { ANSWER_MAX_TOKENS, AnswerService, NO_SOURCES_ANSWER } from './answer.service';
+import { AnswerEvent } from './answer-event';
+import {
+  ANSWER_FAILED,
+  ANSWER_MAX_TOKENS,
+  AnswerService,
+  NO_SOURCES_ANSWER,
+} from './answer.service';
 import { AskQuestionDto } from './dto/ask-question.dto';
 
 function hit(id: string): ChunkHit {
@@ -30,6 +36,23 @@ function dto(overrides: Partial<AskQuestionDto> = {}): AskQuestionDto {
 
 function completion(content: string | null, finishReason = 'stop') {
   return { choices: [{ index: 0, finish_reason: finishReason, message: { content } }] };
+}
+
+async function* chunksOf(...texts: (string | Error)[]) {
+  for (const text of texts) {
+    if (text instanceof Error) {
+      throw text;
+    }
+    yield { choices: [{ index: 0, finish_reason: null, delta: { content: text } }] };
+  }
+}
+
+async function collect(events: AsyncGenerator<AnswerEvent>): Promise<AnswerEvent[]> {
+  const collected: AnswerEvent[] = [];
+  for await (const event of events) {
+    collected.push(event);
+  }
+  return collected;
 }
 
 describe('AnswerService', () => {
@@ -124,5 +147,97 @@ describe('AnswerService', () => {
     create.mockRejectedValue(new TypeError('bug'));
 
     await expect(service.answer(dto())).rejects.toBeInstanceOf(TypeError);
+  });
+
+  describe('stream', () => {
+    const signal = new AbortController().signal;
+
+    it('sends the sources, then the answer as it arrives, then the cited sources', async () => {
+      search.retrieve.mockResolvedValue({ hits: [hit('c1'), hit('c2')], reranked: true });
+      create.mockResolvedValue(chunksOf('Monthly ', '[2]', '.'));
+
+      const events = await collect(await service.stream(dto(), signal));
+
+      expect(events.map((event) => event.event)).toEqual([
+        'sources',
+        'delta',
+        'delta',
+        'delta',
+        'done',
+      ]);
+      expect(events[0].data).toEqual({
+        reranked: true,
+        sources: [
+          expect.objectContaining({ number: 1, chunkId: 'c1' }),
+          expect.objectContaining({ number: 2, chunkId: 'c2' }),
+        ],
+      });
+      expect(events.slice(1, 4).map((event) => event.data)).toEqual([
+        { text: 'Monthly ' },
+        { text: '[2]' },
+        { text: '.' },
+      ]);
+      expect(events[4].data).toEqual({
+        answer: 'Monthly [2].',
+        citations: [expect.objectContaining({ number: 2, chunkId: 'c2' })],
+      });
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ model: 'chat-model', stream: true }),
+        { signal }
+      );
+    });
+
+    it('streams the no-sources answer without calling the model', async () => {
+      search.retrieve.mockResolvedValue({ hits: [], reranked: false });
+
+      const events = await collect(await service.stream(dto(), signal));
+
+      expect(events).toEqual([
+        { event: 'sources', data: { reranked: false, sources: [] } },
+        { event: 'delta', data: { text: NO_SOURCES_ANSWER } },
+        { event: 'done', data: { answer: NO_SOURCES_ANSWER, citations: [] } },
+      ]);
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('throws a 502 before any event when the model request fails', async () => {
+      search.retrieve.mockResolvedValue({ hits: [hit('c1')], reranked: false });
+      create.mockRejectedValue(new OpenAI.APIError(503, undefined, 'down', undefined));
+
+      await expect(service.stream(dto(), signal)).rejects.toBeInstanceOf(BadGatewayException);
+    });
+
+    it('ends with an error event when the stream breaks', async () => {
+      search.retrieve.mockResolvedValue({ hits: [hit('c1')], reranked: false });
+      create.mockResolvedValue(chunksOf('Monthly', new Error('terminated')));
+
+      const events = await collect(await service.stream(dto(), signal));
+
+      expect(events.map((event) => event.event)).toEqual(['sources', 'delta', 'error']);
+      expect(events[2].data).toEqual({ message: ANSWER_FAILED });
+    });
+
+    it('ends quietly when the client went away', async () => {
+      const abort = new AbortController();
+      search.retrieve.mockResolvedValue({ hits: [hit('c1')], reranked: false });
+      create.mockResolvedValue(chunksOf('Monthly', new Error('aborted')));
+
+      const events = service.stream(dto(), abort.signal);
+      abort.abort();
+
+      expect((await collect(await events)).map((event) => event.event)).toEqual([
+        'sources',
+        'delta',
+      ]);
+    });
+
+    it('ends with an error event when the model streams no text', async () => {
+      search.retrieve.mockResolvedValue({ hits: [hit('c1')], reranked: false });
+      create.mockResolvedValue(chunksOf('', '  '));
+
+      const events = await collect(await service.stream(dto(), signal));
+
+      expect(events.map((event) => event.event)).toEqual(['sources', 'delta', 'error']);
+    });
   });
 });

@@ -109,7 +109,28 @@ The tests run against `test/fake-reranker.ts`, a small server that scores each d
 - When retrieval finds nothing, the response says the indexed documents don't cover the question and the model isn't called. Only BM25 mode can come back empty, because kNN always returns the nearest chunks.
 - Answers are capped at 1024 tokens. A provider error or an empty answer (for example a content filter stop) is a 502. Retrieval errors are the same as in search.
 
-The e2e tests answer through `test/fake-openai.ts`, which also serves `/v1/chat/completions` with a scripted answer.
+`POST /answers/stream` takes the same body and streams the answer as server-sent events (`text/event-stream`), so a client can show text as the model writes it:
+
+```text
+event: sources
+data: {"reranked":false,"sources":[{"number":1,"chunkId":"...","headingPath":"Deploy guide > Secrets",...}]}
+
+event: delta
+data: {"text":"Rotate the api keys "}
+
+event: delta
+data: {"text":"every month [1]."}
+
+event: done
+data: {"answer":"Rotate the api keys every month [1].","citations":[{"number":1,...}]}
+```
+
+- `sources` comes first and lists every source the model sees, numbered as in the prompt, so `[n]` markers can link to their source as they arrive. `done` carries the full answer and only the cited sources, the same `citations` as `POST /answers`.
+- Retrieval and the request to the model happen before the stream starts, so a bad body (400), a model that can't be reached (502) or Elasticsearch being down (503) is a normal JSON error response. Once the stream has started, a failure ends it with `event: error` and `{"message": "answer generation failed"}` instead of `done`.
+- When the client disconnects, the request to the model is aborted, so an abandoned answer stops using tokens.
+- The endpoint is a POST (the question goes in the body), so a browser reads it with `fetch` and a stream reader, not `EventSource`. `x-accel-buffering: no` stops nginx from buffering the events.
+
+The e2e tests answer through `test/fake-openai.ts`, which also serves `/v1/chat/completions` with a scripted answer, streamed a word at a time when asked to.
 
 ## Tech stack
 
@@ -128,6 +149,7 @@ The e2e tests answer through `test/fake-openai.ts`, which also serves `/v1/chat/
 | POST   | `/documents/markdown` | Ingests a Markdown document `{source, title?, content}`. 201 with the document id and chunk counts. 400 on a bad body, 422 when there's no text, 502 when embedding fails, 503 when Elasticsearch is unavailable.                                                      |
 | POST   | `/search`             | Searches chunks `{query, strategy?, mode?, limit?, rerank?}` (see Search). 200 with `{query, strategy, mode, reranked, results}`. 400 on a bad body, 502 when the query can't be embedded, 503 when Elasticsearch is unavailable.                                      |
 | POST   | `/answers`            | Answers a question `{question, strategy?, mode?, limit?, rerank?}` from the indexed documents (see Answers). 200 with `{question, answer, reranked, citations}`. 400 on a bad body, 502 when embedding or the chat model fails, 503 when Elasticsearch is unavailable. |
+| POST   | `/answers/stream`     | Same body as `/answers`, answered as server-sent events: `sources`, `delta` per piece of text, then `done` with the citations, or `error` if the model fails mid-answer (see Answers). Errors before the stream starts are JSON, as in `/answers`.                     |
 
 The health check asks the cluster with a 1s timeout and no retries, so it answers quickly while Elasticsearch is down. The app boots even when Elasticsearch is down.
 
