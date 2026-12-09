@@ -9,6 +9,14 @@ export interface EmbeddingRequest {
   encoding_format?: string;
 }
 
+export interface ChatRequest {
+  model: string;
+  messages: { role: string; content: string }[];
+  max_completion_tokens?: number;
+}
+
+export const DEFAULT_FAKE_ANSWER = 'The sources answer this [1].';
+
 // Words hashed into buckets, so texts that share words end up close under cosine similarity.
 export function fakeEmbedding(text: string, dimensions: number): number[] {
   const vector = new Array<number>(dimensions).fill(0);
@@ -22,7 +30,10 @@ export function fakeEmbedding(text: string, dimensions: number): number[] {
 
 export class FakeOpenAi {
   readonly requests: EmbeddingRequest[] = [];
+  readonly chatRequests: ChatRequest[] = [];
   private failures: number[] = [];
+  private chatFailures: number[] = [];
+  private answers: string[] = [];
   private server?: Server;
 
   get baseUrl(): string {
@@ -32,6 +43,14 @@ export class FakeOpenAi {
 
   failNext(...statuses: number[]) {
     this.failures.push(...statuses);
+  }
+
+  failNextChat(...statuses: number[]) {
+    this.chatFailures.push(...statuses);
+  }
+
+  answerNext(...answers: string[]) {
+    this.answers.push(...answers);
   }
 
   async start(): Promise<void> {
@@ -49,15 +68,44 @@ export class FakeOpenAi {
       chunks.push(chunk as Buffer);
     }
 
-    if (req.method !== 'POST' || req.url !== '/v1/embeddings') {
-      return send(res, 404, { error: { message: `no route ${req.method} ${req.url}` } });
+    const body: unknown = JSON.parse(Buffer.concat(chunks).toString() || 'null');
+    if (req.method === 'POST' && req.url === '/v1/embeddings') {
+      return this.embeddings(res, body as EmbeddingRequest);
     }
+    if (req.method === 'POST' && req.url === '/v1/chat/completions') {
+      return this.chat(res, body as ChatRequest);
+    }
+    send(res, 404, { error: { message: `no route ${req.method} ${req.url}` } });
+  }
+
+  private chat(res: ServerResponse, body: ChatRequest) {
+    const status = this.chatFailures.shift();
+    if (status) {
+      return send(res, status, { error: { message: `fake failure ${status}` } });
+    }
+
+    this.chatRequests.push(body);
+    send(res, 200, {
+      id: `chatcmpl-${this.chatRequests.length}`,
+      object: 'chat.completion',
+      created: Math.floor(Date.now() / 1000),
+      model: body.model,
+      choices: [
+        {
+          index: 0,
+          finish_reason: 'stop',
+          message: { role: 'assistant', content: this.answers.shift() ?? DEFAULT_FAKE_ANSWER },
+        },
+      ],
+    });
+  }
+
+  private embeddings(res: ServerResponse, body: EmbeddingRequest) {
     const status = this.failures.shift();
     if (status) {
       return send(res, status, { error: { message: `fake failure ${status}` } });
     }
 
-    const body = JSON.parse(Buffer.concat(chunks).toString()) as EmbeddingRequest;
     this.requests.push(body);
     send(res, 200, {
       object: 'list',

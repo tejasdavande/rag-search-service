@@ -46,6 +46,10 @@ class EnvironmentVariables {
   @Matches(/^[A-Za-z0-9._:-]{1,100}$/)
   EMBEDDING_MODEL: string = 'text-embedding-3-small';
 
+  @IsString()
+  @Matches(/^[A-Za-z0-9._:-]{1,100}$/)
+  CHAT_MODEL: string = 'gpt-4.1-mini';
+
   @IsOptional()
   @IsString()
   @Matches(/^https?:\/\/[^\s/]+(\/[^\s]*)?$/)

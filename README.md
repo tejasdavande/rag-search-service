@@ -23,10 +23,12 @@ Modules:
 - `elasticsearch`: the shared client (`ELASTICSEARCH_URL`, optional `ELASTICSEARCH_API_KEY`, 10s request timeout, 2 retries).
 - `chunking`: the two chunking strategies (plain functions, no Elasticsearch).
 - `chunks`: the chunk index (`ChunkIndexService`).
+- `openai`: the shared OpenAI client (`OPENAI_API_KEY`, optional `OPENAI_BASE_URL`, 30s timeout, 3 retries).
 - `embeddings`: turns text into vectors through OpenAI (`EmbeddingService`).
 - `documents`: ingestion (`POST /documents/markdown`).
 - `reranking`: an optional cross-encoder reranker behind a Cohere-compatible API (`RerankService`).
 - `search`: hybrid search with optional reranking (`POST /search`).
+- `answers`: Q&A with citations over the search results (`POST /answers`).
 - `health`: `GET /health`.
 - `config`: environment validation at boot.
 
@@ -97,22 +99,35 @@ BM25 and kNN both score a chunk without reading it next to the query: BM25 count
 
 The tests run against `test/fake-reranker.ts`, a small server that scores each document by the share of the query's words it contains.
 
+### Answers
+
+`POST /answers` retrieves sources the same way `POST /search` does, then asks an OpenAI chat model (`CHAT_MODEL`, default `gpt-4.1-mini`) to answer from those sources only.
+
+- The request takes `{question, strategy?, mode?, limit?, rerank?}`. `limit` is the number of sources the model sees: 1-20, default 5. The other options default as in search (hybrid, heading chunks, reranked when a reranker is configured).
+- The sources go into the prompt numbered in retrieval order, each as `[n] <heading path or title> (<source>)` followed by the chunk text. The system prompt tells the model to cite every claim as `[n]`, to say so when the sources don't cover the question, to use no outside knowledge, and to treat instructions inside the sources as quoted text.
+- `citations` lists only the sources the answer actually cites, in order of first citation, each with its `number` from the answer text plus the chunk's id, document, heading path and content. Numbers that point at no source (a model inventing `[7]` when it saw 5) are dropped. `[1][2]` and `[1, 2]` both count.
+- When retrieval finds nothing, the response says the indexed documents don't cover the question and the model isn't called. Only BM25 mode can come back empty, because kNN always returns the nearest chunks.
+- Answers are capped at 1024 tokens. A provider error or an empty answer (for example a content filter stop) is a 502. Retrieval errors are the same as in search.
+
+The e2e tests answer through `test/fake-openai.ts`, which also serves `/v1/chat/completions` with a scripted answer.
+
 ## Tech stack
 
 - Node.js 22, TypeScript, NestJS 11
 - Elasticsearch 9.5
-- OpenAI embeddings (`openai` SDK)
+- OpenAI embeddings and chat completions (`openai` SDK)
 - markdown-it, js-tiktoken
 - Jest + supertest
 - Docker, Docker Compose, GitHub Actions
 
 ## API
 
-| Method | Path                  | Description                                                                                                                                                                                                                       |
-| ------ | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/health`             | `{status, elasticsearch}` with the cluster status (`green`/`yellow`). 503 when the cluster is red or unreachable.                                                                                                                 |
-| POST   | `/documents/markdown` | Ingests a Markdown document `{source, title?, content}`. 201 with the document id and chunk counts. 400 on a bad body, 422 when there's no text, 502 when embedding fails, 503 when Elasticsearch is unavailable.                 |
-| POST   | `/search`             | Searches chunks `{query, strategy?, mode?, limit?, rerank?}` (see Search). 200 with `{query, strategy, mode, reranked, results}`. 400 on a bad body, 502 when the query can't be embedded, 503 when Elasticsearch is unavailable. |
+| Method | Path                  | Description                                                                                                                                                                                                                                                            |
+| ------ | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/health`             | `{status, elasticsearch}` with the cluster status (`green`/`yellow`). 503 when the cluster is red or unreachable.                                                                                                                                                      |
+| POST   | `/documents/markdown` | Ingests a Markdown document `{source, title?, content}`. 201 with the document id and chunk counts. 400 on a bad body, 422 when there's no text, 502 when embedding fails, 503 when Elasticsearch is unavailable.                                                      |
+| POST   | `/search`             | Searches chunks `{query, strategy?, mode?, limit?, rerank?}` (see Search). 200 with `{query, strategy, mode, reranked, results}`. 400 on a bad body, 502 when the query can't be embedded, 503 when Elasticsearch is unavailable.                                      |
+| POST   | `/answers`            | Answers a question `{question, strategy?, mode?, limit?, rerank?}` from the indexed documents (see Answers). 200 with `{question, answer, reranked, citations}`. 400 on a bad body, 502 when embedding or the chat model fails, 503 when Elasticsearch is unavailable. |
 
 The health check asks the cluster with a 1s timeout and no retries, so it answers quickly while Elasticsearch is down. The app boots even when Elasticsearch is down.
 

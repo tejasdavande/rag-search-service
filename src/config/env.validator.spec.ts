@@ -70,6 +70,12 @@ describe('validate', () => {
     expect(() => validate({ ...base, EMBEDDING_MODEL: 'bad model' })).toThrow();
   });
 
+  it('defaults CHAT_MODEL to gpt-4.1-mini', () => {
+    expect(validate(base).CHAT_MODEL).toBe('gpt-4.1-mini');
+    expect(validate({ ...base, CHAT_MODEL: 'gpt-4o' }).CHAT_MODEL).toBe('gpt-4o');
+    expect(() => validate({ ...base, CHAT_MODEL: '' })).toThrow();
+  });
+
   it('leaves reranking off unless RERANK_URL is set', () => {
     const env = validate(base);
 
