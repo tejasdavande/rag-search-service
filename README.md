@@ -25,7 +25,7 @@ Modules:
 - `chunks`: the chunk index (`ChunkIndexService`).
 - `openai`: the shared OpenAI client (`OPENAI_API_KEY`, optional `OPENAI_BASE_URL`, 30s timeout, 3 retries).
 - `embeddings`: turns text into vectors through OpenAI (`EmbeddingService`).
-- `documents`: ingestion (`POST /documents/markdown`).
+- `documents`: ingestion (`POST /documents/markdown`, `POST /documents/html`).
 - `reranking`: an optional cross-encoder reranker behind a Cohere-compatible API (`RerankService`).
 - `search`: hybrid search with optional reranking (`POST /search`).
 - `answers`: Q&A with citations over the search results (`POST /answers`).
@@ -69,6 +69,12 @@ In both, overlap only carries whole units, never the whole previous chunk, and s
 4. Writes the chunks with one bulk request (`require_alias`, `refresh=wait_for`), then deletes the document's chunks at positions past the new count for each strategy.
 
 The document id is the first 32 hex chars of `sha256(source)`, and each chunk's `_id` is `<documentId>-<strategy>-<position>`. Sending the same `source` again overwrites its chunks in place and removes the leftovers, so a re-ingest replaces the document instead of duplicating it. Embedding happens before anything is written, so a failed embedding call leaves the previous version untouched. The response is `{documentId, source, title, chunks: {fixed, heading}}` and the chunks are searchable when it returns.
+
+`POST /documents/html` takes the same body with an HTML page as `content`, turns it into Markdown and ingests that the same way, so HTML gets the same two chunk strategies and heading paths:
+
+- It reads only `<main>`, else `<article>`, else `<body>`. Scripts, styles, `noscript`, templates, SVG, canvas, iframes, `nav`, `aside` and forms are dropped everywhere, and `header`/`footer` too unless they sit inside a `main` or `article` (an article's own header often holds its `h1`).
+- The conversion uses `turndown` (ATX headings, fenced code, `-` bullets). Its default escaping is replaced with one that only escapes what would change the block structure (a line starting with `#`, a list marker, `1.`, a code fence), so text like `api_key` is indexed as written instead of `api\_key`. Tables become Markdown tables (the first row is the header, `|` in a cell is escaped), because turndown alone would put every cell in its own paragraph and lose which value belongs to which row.
+- The title is `title` if given, else the page's first `h1`, else its `<title>`, else `source`.
 
 The JSON body limit is 2 MB (Express defaults to 100 kB), and `content` is capped at 1,000,000 characters.
 
@@ -137,7 +143,7 @@ The e2e tests answer through `test/fake-openai.ts`, which also serves `/v1/chat/
 - Node.js 22, TypeScript, NestJS 11
 - Elasticsearch 9.5
 - OpenAI embeddings and chat completions (`openai` SDK)
-- markdown-it, js-tiktoken
+- markdown-it, turndown, js-tiktoken
 - Jest + supertest
 - Docker, Docker Compose, GitHub Actions
 
@@ -147,6 +153,7 @@ The e2e tests answer through `test/fake-openai.ts`, which also serves `/v1/chat/
 | ------ | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `/health`             | `{status, elasticsearch}` with the cluster status (`green`/`yellow`). 503 when the cluster is red or unreachable.                                                                                                                                                      |
 | POST   | `/documents/markdown` | Ingests a Markdown document `{source, title?, content}`. 201 with the document id and chunk counts. 400 on a bad body, 422 when there's no text, 502 when embedding fails, 503 when Elasticsearch is unavailable.                                                      |
+| POST   | `/documents/html`     | Ingests an HTML page `{source, title?, content}` as Markdown (see Ingestion). Same responses as `/documents/markdown`.                                                                                                                                                 |
 | POST   | `/search`             | Searches chunks `{query, strategy?, mode?, limit?, rerank?}` (see Search). 200 with `{query, strategy, mode, reranked, results}`. 400 on a bad body, 502 when the query can't be embedded, 503 when Elasticsearch is unavailable.                                      |
 | POST   | `/answers`            | Answers a question `{question, strategy?, mode?, limit?, rerank?}` from the indexed documents (see Answers). 200 with `{question, answer, reranked, citations}`. 400 on a bad body, 502 when embedding or the chat model fails, 503 when Elasticsearch is unavailable. |
 | POST   | `/answers/stream`     | Same body as `/answers`, answered as server-sent events: `sources`, `delta` per piece of text, then `done` with the citations, or `error` if the model fails mid-answer (see Answers). Errors before the stream starts are JSON, as in `/answers`.                     |

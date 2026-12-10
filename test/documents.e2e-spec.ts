@@ -233,4 +233,78 @@ describe('Documents (e2e)', () => {
       .send({ source: 'x'.repeat(513), content: GUIDE })
       .expect(400);
   });
+
+  describe('html', () => {
+    const PAGE = [
+      '<!doctype html><html><head><title>Billing | Acme docs</title>',
+      '<script>window.analytics = true</script></head><body>',
+      '<header><a href="/">Acme</a></header><nav><a href="/docs">Docs</a></nav>',
+      '<main><h1>Billing</h1><p>How invoices and refunds work.</p>',
+      '<h2>Refunds</h2><p>Refunds go back to the original card within ten days.</p>',
+      '<p>Set <code>refund_window</code> to change it.</p></main>',
+      '<footer>Copyright Acme</footer></body></html>',
+    ].join('');
+
+    it('indexes the page content as markdown under its h1, without the page chrome', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/documents/html')
+        .send({ source: 'https://docs.acme.test/billing', content: PAGE })
+        .expect(201);
+
+      expect(res.body).toEqual({
+        documentId: documentIdFor('https://docs.acme.test/billing'),
+        source: 'https://docs.acme.test/billing',
+        title: 'Billing',
+        chunks: { fixed: 1, heading: 2 },
+      });
+      const chunks = await chunksOf('https://docs.acme.test/billing');
+      expect(chunks.filter((chunk) => chunk.strategy === 'heading')).toEqual([
+        expect.objectContaining({
+          heading_path: 'Billing',
+          content: '# Billing\n\nHow invoices and refunds work.',
+        }),
+        expect.objectContaining({
+          heading_path: 'Billing > Refunds',
+          content: [
+            '## Refunds',
+            '',
+            'Refunds go back to the original card within ten days.',
+            '',
+            'Set `refund_window` to change it.',
+          ].join('\n'),
+        }),
+      ]);
+      const text = chunks.map((chunk) => chunk.content).join('\n');
+      for (const chrome of ['analytics', 'Acme', 'Docs', 'Copyright']) {
+        expect(text).not.toContain(chrome);
+      }
+    });
+
+    it('makes the page searchable like any other document', async () => {
+      await request(app.getHttpServer())
+        .post('/documents/html')
+        .send({ source: 'https://docs.acme.test/billing', content: PAGE })
+        .expect(201);
+
+      const res = await request(app.getHttpServer())
+        .post('/search')
+        .send({ query: 'when do refunds reach the card', mode: 'bm25', rerank: false })
+        .expect(200);
+
+      expect(res.body.results[0]).toMatchObject({
+        source: 'https://docs.acme.test/billing',
+        headingPath: 'Billing > Refunds',
+      });
+    });
+
+    it('answers 422 for a page with no text and 400 for a bad body', async () => {
+      const server = app.getHttpServer();
+
+      await request(server)
+        .post('/documents/html')
+        .send({ source: 'empty.html', content: '<html><body><nav>Home</nav></body></html>' })
+        .expect(422);
+      await request(server).post('/documents/html').send({ source: 'a.html' }).expect(400);
+    });
+  });
 });

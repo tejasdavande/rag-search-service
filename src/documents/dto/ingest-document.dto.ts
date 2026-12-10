@@ -1,6 +1,6 @@
 import { IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 
-export class IngestMarkdownDto {
+export class IngestDocumentDto {
   @IsString()
   @IsNotEmpty()
   @MaxLength(512)

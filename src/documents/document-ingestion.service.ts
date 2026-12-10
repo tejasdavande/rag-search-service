@@ -15,9 +15,10 @@ import { ChunkWriteError } from '../chunks/chunk-write.error';
 import { ChunkRepository } from '../chunks/chunk.repository';
 import { EmbeddingFailedError } from '../embeddings/embedding-failed.error';
 import { EmbeddingService } from '../embeddings/embedding.service';
-import { IngestMarkdownDto } from './dto/ingest-markdown.dto';
+import { IngestDocumentDto } from './dto/ingest-document.dto';
 import { IngestedDocumentDto } from './dto/ingested-document.dto';
-import { parseMarkdownDocument } from './markdown-document';
+import { parseHtmlDocument } from './html-document';
+import { MarkdownDocument, parseMarkdownDocument } from './markdown-document';
 
 export const CHUNK_OPTIONS: ChunkOptions = { maxTokens: 512, overlapTokens: 64 };
 
@@ -35,9 +36,20 @@ export class DocumentIngestionService {
     private readonly chunks: ChunkRepository
   ) {}
 
-  async ingestMarkdown(dto: IngestMarkdownDto): Promise<IngestedDocumentDto> {
-    const document = parseMarkdownDocument(dto.content);
-    const title = dto.title ?? document.title ?? dto.source;
+  ingestMarkdown(dto: IngestDocumentDto): Promise<IngestedDocumentDto> {
+    return this.ingest(dto.source, dto.title, parseMarkdownDocument(dto.content));
+  }
+
+  ingestHtml(dto: IngestDocumentDto): Promise<IngestedDocumentDto> {
+    return this.ingest(dto.source, dto.title, parseHtmlDocument(dto.content));
+  }
+
+  private async ingest(
+    source: string,
+    givenTitle: string | undefined,
+    document: MarkdownDocument
+  ): Promise<IngestedDocumentDto> {
+    const title = givenTitle ?? document.title ?? source;
     const chunks = [
       ...withStrategy('fixed', chunkFixedWindow(document.body, CHUNK_OPTIONS)),
       ...withStrategy('heading', chunkMarkdownByHeading(document.body, CHUNK_OPTIONS)),
@@ -46,7 +58,7 @@ export class DocumentIngestionService {
       throw new UnprocessableEntityException('document has no text to index');
     }
 
-    const documentId = documentIdFor(dto.source);
+    const documentId = documentIdFor(source);
     const vectors = await this.embed(chunks.map((chunk) => embeddingText(title, chunk)));
     const createdAt = new Date().toISOString();
 
@@ -55,7 +67,7 @@ export class DocumentIngestionService {
         documentId,
         chunks.map((chunk, i) => ({
           document_id: documentId,
-          source: dto.source,
+          source,
           title,
           strategy: chunk.strategy,
           position: chunk.position,
@@ -76,7 +88,7 @@ export class DocumentIngestionService {
 
     return {
       documentId,
-      source: dto.source,
+      source,
       title,
       chunks: {
         fixed: chunks.filter((chunk) => chunk.strategy === 'fixed').length,

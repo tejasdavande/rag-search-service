@@ -85,6 +85,35 @@ describe('DocumentIngestionService', () => {
     expect(untitled.title).toBe('b.md');
   });
 
+  it('ingests html through the same chunkers, using the page h1 as the title', async () => {
+    const result = await service.ingestHtml({
+      source: 'https://docs.example.test/deploy',
+      content:
+        '<html><head><title>Deploy | Docs</title></head><body><nav>Home</nav><main>' +
+        '<h1>Deploy guide</h1><p>How to ship it.</p><h2>Docker</h2><p>Build the image.</p>' +
+        '</main></body></html>',
+    });
+
+    expect(result).toMatchObject({ title: 'Deploy guide', chunks: { fixed: 1, heading: 2 } });
+    expect(
+      written().map(({ strategy, heading_path, content }) => [strategy, heading_path, content])
+    ).toEqual([
+      [
+        'fixed',
+        '',
+        expect.stringMatching(/^# Deploy guide\s+How to ship it\.[\s\S]*Build the image\.$/),
+      ],
+      ['heading', 'Deploy guide', '# Deploy guide\n\nHow to ship it.'],
+      ['heading', 'Deploy guide > Docker', '## Docker\n\nBuild the image.'],
+    ]);
+  });
+
+  it('refuses an html page with no text', async () => {
+    await expect(
+      service.ingestHtml({ source: 'a.html', content: '<html><body><nav>Home</nav></body></html>' })
+    ).rejects.toThrow(UnprocessableEntityException);
+  });
+
   it('refuses a document with no text and writes nothing', async () => {
     await expect(
       service.ingestMarkdown({ source: 'a.md', content: '---\na: 1\n---\n  \n' })
