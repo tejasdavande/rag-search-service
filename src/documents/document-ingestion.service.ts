@@ -19,6 +19,8 @@ import { IngestDocumentDto } from './dto/ingest-document.dto';
 import { IngestedDocumentDto } from './dto/ingested-document.dto';
 import { parseHtmlDocument } from './html-document';
 import { MarkdownDocument, parseMarkdownDocument } from './markdown-document';
+import { parsePdfDocument } from './pdf-document';
+import { UnreadablePdfError } from './unreadable-pdf.error';
 
 export const CHUNK_OPTIONS: ChunkOptions = { maxTokens: 512, overlapTokens: 64 };
 
@@ -42,6 +44,24 @@ export class DocumentIngestionService {
 
   ingestHtml(dto: IngestDocumentDto): Promise<IngestedDocumentDto> {
     return this.ingest(dto.source, dto.title, parseHtmlDocument(dto.content));
+  }
+
+  async ingestPdf(
+    data: Uint8Array,
+    source: string,
+    title: string | undefined
+  ): Promise<IngestedDocumentDto> {
+    let document: MarkdownDocument;
+    try {
+      document = await parsePdfDocument(data);
+    } catch (error) {
+      if (error instanceof UnreadablePdfError) {
+        throw new UnprocessableEntityException(error.message);
+      }
+      throw error;
+    }
+
+    return this.ingest(source, title, document);
   }
 
   private async ingest(

@@ -6,7 +6,7 @@ Semantic search and retrieval-augmented Q&A over your own documents, as a NestJS
 
 Keyword search misses documents that use different words for the same thing, and pure vector search misses exact terms like error codes and product names. A question-answering endpoint built on either one also needs to show where each answer came from, so a reader can check it.
 
-This service is being built to ingest PDF, Markdown and HTML documents, index their chunks in Elasticsearch for both BM25 and dense vector search, and answer questions with citations to the chunks it used.
+This service ingests PDF, Markdown and HTML documents, indexes their chunks in Elasticsearch for both BM25 and dense vector search, and answers questions with citations to the chunks it used.
 
 ## Architecture
 
@@ -25,7 +25,7 @@ Modules:
 - `chunks`: the chunk index (`ChunkIndexService`).
 - `openai`: the shared OpenAI client (`OPENAI_API_KEY`, optional `OPENAI_BASE_URL`, 30s timeout, 3 retries).
 - `embeddings`: turns text into vectors through OpenAI (`EmbeddingService`).
-- `documents`: ingestion (`POST /documents/markdown`, `POST /documents/html`).
+- `documents`: ingestion (`POST /documents/markdown`, `POST /documents/html`, `POST /documents/pdf`).
 - `reranking`: an optional cross-encoder reranker behind a Cohere-compatible API (`RerankService`).
 - `search`: hybrid search with optional reranking (`POST /search`).
 - `answers`: Q&A with citations over the search results (`POST /answers`).
@@ -77,6 +77,12 @@ The document id is the first 32 hex chars of `sha256(source)`, and each chunk's 
 - The title is `title` if given, else the page's first `h1`, else its `<title>`, else `source`.
 
 The JSON body limit is 2 MB (Express defaults to 100 kB), and `content` is capped at 1,000,000 characters.
+
+`POST /documents/pdf` takes a `multipart/form-data` upload: the PDF in a `file` field (max 20 MB), plus optional `source` and `title` fields.
+
+- `source` defaults to the uploaded file name. The title is `title` if given, else the PDF's metadata title, else `source`.
+- Text comes out per page through `pdf-parse` (pdfjs). Every page with text becomes a `## Page <n>` section, so heading chunks follow pages and a citation's heading path says which page it came from. Page text gets the same block-marker escaping as HTML.
+- A file pdfjs can't read is a 422 `file is not a readable pdf`, and a password-protected one a 422 `pdf is password protected`. A scanned PDF with no text layer is a 422 `document has no text to index`, because there's no OCR.
 
 Elasticsearch 9 leaves `dense_vector` values out of `_source` by default. Pass `_source_exclude_vectors: false` on a search to get them back.
 
@@ -143,7 +149,7 @@ The e2e tests answer through `test/fake-openai.ts`, which also serves `/v1/chat/
 - Node.js 22, TypeScript, NestJS 11
 - Elasticsearch 9.5
 - OpenAI embeddings and chat completions (`openai` SDK)
-- markdown-it, turndown, js-tiktoken
+- markdown-it, turndown, pdf-parse (pdfjs), js-tiktoken
 - Jest + supertest
 - Docker, Docker Compose, GitHub Actions
 
@@ -154,6 +160,7 @@ The e2e tests answer through `test/fake-openai.ts`, which also serves `/v1/chat/
 | GET    | `/health`             | `{status, elasticsearch}` with the cluster status (`green`/`yellow`). 503 when the cluster is red or unreachable.                                                                                                                                                      |
 | POST   | `/documents/markdown` | Ingests a Markdown document `{source, title?, content}`. 201 with the document id and chunk counts. 400 on a bad body, 422 when there's no text, 502 when embedding fails, 503 when Elasticsearch is unavailable.                                                      |
 | POST   | `/documents/html`     | Ingests an HTML page `{source, title?, content}` as Markdown (see Ingestion). Same responses as `/documents/markdown`.                                                                                                                                                 |
+| POST   | `/documents/pdf`      | Ingests an uploaded PDF (multipart `file`, optional `source` and `title`) with a section per page (see Ingestion). 201 like the other ingest routes. 400 without a file, 413 over 20 MB, 422 for an unreadable PDF or one without text.                                |
 | POST   | `/search`             | Searches chunks `{query, strategy?, mode?, limit?, rerank?}` (see Search). 200 with `{query, strategy, mode, reranked, results}`. 400 on a bad body, 502 when the query can't be embedded, 503 when Elasticsearch is unavailable.                                      |
 | POST   | `/answers`            | Answers a question `{question, strategy?, mode?, limit?, rerank?}` from the indexed documents (see Answers). 200 with `{question, answer, reranked, citations}`. 400 on a bad body, 502 when embedding or the chat model fails, 503 when Elasticsearch is unavailable. |
 | POST   | `/answers/stream`     | Same body as `/answers`, answered as server-sent events: `sources`, `delta` per piece of text, then `done` with the citations, or `error` if the model fails mid-answer (see Answers). Errors before the stream starts are JSON, as in `/answers`.                     |
@@ -178,6 +185,8 @@ Compose turns off Elasticsearch's disk watermark check, because a nearly full de
 npm test
 npm run test:e2e
 ```
+
+The npm test scripts run Jest with `--experimental-vm-modules`, because pdfjs loads its worker with a dynamic `import()`, which Jest's module sandbox refuses otherwise. Plain Node (the built app) doesn't need the flag.
 
 The e2e suite boots the real app against Elasticsearch, so it needs `PORT`, `ELASTICSEARCH_URL` and `OPENAI_API_KEY` (any value) set (for example from `.env`, with Elasticsearch running). Each suite gets a random `CHUNKS_INDEX` (`test/setup-env.ts`) and drops its index afterwards, so suites running in parallel don't share chunks. CI runs lint, the prettier check, the build, unit tests and e2e tests against an Elasticsearch service container.
 

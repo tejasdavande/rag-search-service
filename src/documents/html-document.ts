@@ -1,29 +1,17 @@
 import { createDocument } from '@mixmark-io/domino';
 import TurndownService from 'turndown';
+import { escapeBlockMarkers } from './escape-block-markers';
 import { MarkdownDocument, parseMarkdownDocument } from './markdown-document';
 
 const NOT_CONTENT = 'script, style, noscript, template, svg, canvas, iframe, nav, aside, form';
 const PAGE_CHROME = 'header, footer';
-
-// Only escape what would change the block structure. Turndown's default also escapes
-// `_` and `*` inside words, which would leave api\_key in the indexed text.
-const BLOCK_MARKERS: [RegExp, string][] = [
-  [/^(\s*)(#{1,6})(?=\s|$)/gm, '$1\\$2'],
-  [/^(\s*)([-+*>])(?=\s)/gm, '$1\\$2'],
-  [/^(\s*)(\d+)([.)])(?=\s)/gm, '$1$2\\$3'],
-  [/^(\s*)(`{3,}|~{3,}|={3,})/gm, '$1\\$2'],
-];
 
 const turndown = new TurndownService({
   headingStyle: 'atx',
   codeBlockStyle: 'fenced',
   bulletListMarker: '-',
 });
-turndown.escape = (text) =>
-  BLOCK_MARKERS.reduce(
-    (escaped, [pattern, replacement]) => escaped.replace(pattern, replacement),
-    text
-  );
+turndown.escape = escapeBlockMarkers;
 
 turndown.addRule('tableSection', {
   filter: ['thead', 'tbody', 'tfoot'],

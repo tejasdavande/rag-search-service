@@ -9,6 +9,7 @@ import { ChunkWriteError } from '../chunks/chunk-write.error';
 import { ChunkRepository } from '../chunks/chunk.repository';
 import { EmbeddingFailedError } from '../embeddings/embedding-failed.error';
 import { EmbeddingService } from '../embeddings/embedding.service';
+import { makePdf } from '../../test/make-pdf';
 import { DocumentIngestionService, documentIdFor } from './document-ingestion.service';
 
 const MARKDOWN = [
@@ -112,6 +113,32 @@ describe('DocumentIngestionService', () => {
     await expect(
       service.ingestHtml({ source: 'a.html', content: '<html><body><nav>Home</nav></body></html>' })
     ).rejects.toThrow(UnprocessableEntityException);
+  });
+
+  it('ingests a pdf with a section per page, titled from its metadata', async () => {
+    const pdf = await makePdf([['How to ship it.'], ['Build the image.']], 'Deploy guide');
+
+    const result = await service.ingestPdf(pdf, 'deploy.pdf', undefined);
+
+    expect(result).toMatchObject({ title: 'Deploy guide', chunks: { fixed: 1, heading: 2 } });
+    expect(
+      written()
+        .filter((chunk) => chunk.strategy === 'heading')
+        .map(({ heading_path, content }) => [heading_path, content])
+    ).toEqual([
+      ['Page 1', '## Page 1\n\nHow to ship it.'],
+      ['Page 2', '## Page 2\n\nBuild the image.'],
+    ]);
+  });
+
+  it('answers 422 for a file that is not a readable pdf, or one without text', async () => {
+    await expect(service.ingestPdf(Buffer.from('nope'), 'a.pdf', undefined)).rejects.toThrow(
+      new UnprocessableEntityException('file is not a readable pdf')
+    );
+    await expect(service.ingestPdf(await makePdf([[]]), 'b.pdf', undefined)).rejects.toThrow(
+      new UnprocessableEntityException('document has no text to index')
+    );
+    expect(replaceDocument).not.toHaveBeenCalled();
   });
 
   it('refuses a document with no text and writes nothing', async () => {
