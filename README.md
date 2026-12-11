@@ -188,7 +188,7 @@ npm run test:e2e
 
 The npm test scripts run Jest with `--experimental-vm-modules`, because pdfjs loads its worker with a dynamic `import()`, which Jest's module sandbox refuses otherwise. Plain Node (the built app) doesn't need the flag.
 
-The e2e suite boots the real app against Elasticsearch, so it needs `PORT`, `ELASTICSEARCH_URL` and `OPENAI_API_KEY` (any value) set (for example from `.env`, with Elasticsearch running). Each suite gets a random `CHUNKS_INDEX` (`test/setup-env.ts`) and drops its index afterwards, so suites running in parallel don't share chunks. CI runs lint, the prettier check, the build, unit tests, e2e tests and the retrieval eval against an Elasticsearch service container.
+The e2e suite boots the real app against Elasticsearch, so it needs `PORT`, `ELASTICSEARCH_URL` and `OPENAI_API_KEY` (any value) set (for example from `.env`, with Elasticsearch running). Each suite gets a random `CHUNKS_INDEX` (`test/setup-env.ts`) and drops its index afterwards, so suites running in parallel don't share chunks. CI runs lint, the prettier check, the build, unit tests, e2e tests and the evals against an Elasticsearch service container.
 
 ## Evaluation
 
@@ -215,6 +215,24 @@ CI runs it with fake embeddings and a 0.75 gate, so it guards the pipeline (chun
 | hybrid / fixed | 60.0% | 83.3% | 86.7% | 96.7% | 0.728 |
 
 The corpus is small: at 512 tokens per chunk, the fixed-window strategy cuts it into 15 chunks, so its recall@10 comes close to "every chunk". The heading strategy makes 35 smaller chunks, which is a harder ranking test.
+
+### Faithfulness
+
+```bash
+npm run eval:faithfulness    # needs a real OPENAI_API_KEY
+```
+
+This eval asks all 30 corpus questions, plus the 5 in `eval/unanswerable-questions.json` that the docs don't cover, through `AnswerService` (hybrid / heading, top 5, rerank if configured). A judge model then grades each answer against the sources it cites (`eval/faithfulness-judge.ts`). The judge replies in JSON with `declined`, `faithful` and `unsupported_claims`. A claim with no citation, or one that its cited source doesn't support, counts as unsupported, so this also checks the citations.
+
+The report shows:
+- the share of faithful answers
+- the share of covered questions that got answered
+- the share of uncovered questions that got declined
+- the number of judge errors (a failed call or a reply that isn't valid JSON counts as not faithful)
+
+It also lists every answer that failed, with its unsupported claims. `EVAL_JUDGE_MODEL` defaults to `gpt-4.1`, and `CHAT_MODEL` sets the model being graded. With `EVAL_MIN_FAITHFULNESS` set, the script exits 1 when the faithful share is below it.
+
+CI runs this step only when the repository has an `OPENAI_API_KEY` secret, with a 0.9 gate. Without the secret the step is skipped, because fake chat replies can't be judged. One run makes 70 chat calls (35 answers, 35 judgements).
 
 ## License
 

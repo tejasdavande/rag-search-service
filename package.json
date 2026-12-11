@@ -15,7 +15,8 @@
     "test": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js",
     "test:watch": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js --watch",
     "test:e2e": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js --config ./test/jest-e2e.json",
-    "eval:retrieval": "ts-node --transpile-only --project tsconfig.json eval/run-retrieval-eval.ts"
+    "eval:retrieval": "ts-node --transpile-only --project tsconfig.json eval/run-retrieval-eval.ts",
+    "eval:faithfulness": "ts-node --transpile-only --project tsconfig.json eval/run-faithfulness-eval.ts"
   },
   "jest": {
     "moduleFileExtensions": [

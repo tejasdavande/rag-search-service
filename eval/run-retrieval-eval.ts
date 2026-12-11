@@ -1,13 +1,8 @@
-import { randomBytes } from 'node:crypto';
-import { appendFile, readdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { NestFactory } from '@nestjs/core';
-import { FakeOpenAi } from '../test/fake-openai';
-import { dropChunkIndexes } from '../test/drop-chunk-index';
+import { RerankService } from '../src/reranking/rerank.service';
+import { SearchService } from '../src/search/search.service';
+import { readEvalJson, runWithEvalApp, writeReport } from './eval-app';
 import { EvalQuestion, firstRelevantRank, RetrievalScores, scoreRanks } from './retrieval-metrics';
 
-const CORPUS_DIR = join(__dirname, 'corpus');
-const QUESTIONS_FILE = join(__dirname, 'retrieval-questions.json');
 const LIMIT = 10;
 const KS = [1, 3, 5, 10];
 
@@ -24,33 +19,10 @@ interface RunResult {
   missedAt5: string[];
 }
 
-async function main() {
-  const fake = process.env.EVAL_FAKE_OPENAI === '1' ? new FakeOpenAi() : undefined;
-  if (fake) {
-    await fake.start();
-    process.env.OPENAI_BASE_URL = fake.baseUrl;
-    process.env.OPENAI_API_KEY = 'sk-fake';
-  }
-  const alias = `eval-chunks-${randomBytes(4).toString('hex')}`;
-  process.env.CHUNKS_INDEX = alias;
-
-  const { AppModule } = await import('../src/app.module');
-  const { ChunkIndexService } = await import('../src/chunks/chunk-index.service');
-  const { DocumentIngestionService } = await import('../src/documents/document-ingestion.service');
-  const { SearchService } = await import('../src/search/search.service');
-  const { RerankService } = await import('../src/reranking/rerank.service');
-
-  const app = await NestFactory.createApplicationContext(AppModule, { logger: ['warn', 'error'] });
-  let failed = false;
-  try {
-    await app.get(ChunkIndexService).ensureIndex();
-    const ingestion = app.get(DocumentIngestionService);
-    for (const file of (await readdir(CORPUS_DIR)).filter((name) => name.endsWith('.md')).sort()) {
-      const content = await readFile(join(CORPUS_DIR, file), 'utf8');
-      await ingestion.ingestMarkdown({ source: file, content });
-    }
-
-    const questions = JSON.parse(await readFile(QUESTIONS_FILE, 'utf8')) as EvalQuestion[];
+export async function main() {
+  const fakeOpenAi = process.env.EVAL_FAKE_OPENAI === '1';
+  await runWithEvalApp({ fakeOpenAi }, async (app) => {
+    const questions = await readEvalJson<EvalQuestion[]>('retrieval-questions.json');
     const search = app.get(SearchService);
     const results: RunResult[] = [];
     for (const run of evalRuns(app.get(RerankService).enabled)) {
@@ -70,21 +42,9 @@ async function main() {
       results.push({ run, scores: scoreRanks(ranks, KS), missedAt5 });
     }
 
-    const report = formatReport(results, questions.length, fake !== undefined);
-    console.log(report);
-    if (process.env.GITHUB_STEP_SUMMARY) {
-      await appendFile(process.env.GITHUB_STEP_SUMMARY, `${report}\n`);
-    }
-    failed = !meetsThreshold(results);
-  } finally {
-    await app.close();
-    await dropChunkIndexes(alias);
-    await fake?.stop();
-  }
-
-  if (failed) {
-    process.exitCode = 1;
-  }
+    await writeReport(formatReport(results, questions.length, fakeOpenAi));
+    return meetsThreshold(results);
+  });
 }
 
 function evalRuns(rerankerEnabled: boolean): EvalRun[] {
@@ -146,4 +106,6 @@ function meetsThreshold(results: RunResult[]): boolean {
   return below.length === 0;
 }
 
-void main();
+if (require.main === module) {
+  void main();
+}

@@ -27,6 +27,7 @@ jobs:
       PORT: 3000
       ELASTICSEARCH_URL: http://localhost:9200
       OPENAI_API_KEY: sk-test
+      HAS_OPENAI_SECRET: ${{ secrets.OPENAI_API_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -44,3 +45,9 @@ jobs:
         env:
           EVAL_FAKE_OPENAI: '1'
           EVAL_MIN_HYBRID_RECALL_AT_5: '0.75'
+      - name: faithfulness eval
+        if: env.HAS_OPENAI_SECRET == 'true'
+        run: npm run eval:faithfulness
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          EVAL_MIN_FAITHFULNESS: '0.9'
