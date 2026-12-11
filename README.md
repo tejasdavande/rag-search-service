@@ -188,7 +188,33 @@ npm run test:e2e
 
 The npm test scripts run Jest with `--experimental-vm-modules`, because pdfjs loads its worker with a dynamic `import()`, which Jest's module sandbox refuses otherwise. Plain Node (the built app) doesn't need the flag.
 
-The e2e suite boots the real app against Elasticsearch, so it needs `PORT`, `ELASTICSEARCH_URL` and `OPENAI_API_KEY` (any value) set (for example from `.env`, with Elasticsearch running). Each suite gets a random `CHUNKS_INDEX` (`test/setup-env.ts`) and drops its index afterwards, so suites running in parallel don't share chunks. CI runs lint, the prettier check, the build, unit tests and e2e tests against an Elasticsearch service container.
+The e2e suite boots the real app against Elasticsearch, so it needs `PORT`, `ELASTICSEARCH_URL` and `OPENAI_API_KEY` (any value) set (for example from `.env`, with Elasticsearch running). Each suite gets a random `CHUNKS_INDEX` (`test/setup-env.ts`) and drops its index afterwards, so suites running in parallel don't share chunks. CI runs lint, the prettier check, the build, unit tests, e2e tests and the retrieval eval against an Elasticsearch service container.
+
+## Evaluation
+
+### Retrieval
+
+`eval/corpus/` holds five short Markdown docs about a made-up product, and `eval/retrieval-questions.json` holds 30 questions about them. The questions are paraphrased so they don't share many words with the text. Each question names its source doc and an evidence phrase from that doc. A result counts as relevant when it comes from that doc and contains the phrase. This works for fixed-window chunks too, since they have no heading to match on.
+
+```bash
+npm run eval:retrieval                       # real embeddings via OPENAI_API_KEY / OPENAI_BASE_URL
+EVAL_FAKE_OPENAI=1 npm run eval:retrieval    # in-process fake embeddings, no network
+```
+
+The script boots the app context against `ELASTICSEARCH_URL` with a throwaway chunk index, ingests the corpus, and runs every question through `SearchService.retrieve` (top 10). It does this for each mode × strategy pair, and also for hybrid + rerank when `RERANK_URL` is set. It prints recall@1/3/5/10 and MRR@10, plus the questions that hybrid missed in the top 5. On GitHub Actions the table also goes to the job summary. Set `EVAL_MIN_HYBRID_RECALL_AT_5` to make the script exit 1 when hybrid recall@5 (without rerank) falls below that value for either strategy.
+
+CI runs it with fake embeddings and a 0.75 gate, so it guards the pipeline (chunking, BM25, kNN plumbing, fusion) against regressions, not embedding quality. The fake vectors are bag-of-words hashes, so knn and hybrid numbers in CI say little about real semantic search. If fusion drops the BM25 list, hybrid / heading falls to 73.3% and CI fails. Baseline with fake embeddings:
+
+| run | recall@1 | recall@3 | recall@5 | recall@10 | MRR@10 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| bm25 / heading | 40.0% | 70.0% | 86.7% | 90.0% | 0.578 |
+| knn / heading | 43.3% | 60.0% | 70.0% | 76.7% | 0.538 |
+| hybrid / heading | 56.7% | 76.7% | 80.0% | 90.0% | 0.681 |
+| bm25 / fixed | 60.0% | 93.3% | 96.7% | 96.7% | 0.753 |
+| knn / fixed | 43.3% | 73.3% | 80.0% | 90.0% | 0.603 |
+| hybrid / fixed | 60.0% | 83.3% | 86.7% | 96.7% | 0.728 |
+
+The corpus is small: at 512 tokens per chunk, the fixed-window strategy cuts it into 15 chunks, so its recall@10 comes close to "every chunk". The heading strategy makes 35 smaller chunks, which is a harder ranking test.
 
 ## License
 

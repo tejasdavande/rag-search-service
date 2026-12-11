@@ -8,13 +8,14 @@
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main",
-    "lint": "eslint \"{src,test}/**/*.ts\" --max-warnings 0",
-    "lint:fix": "eslint \"{src,test}/**/*.ts\" --fix",
-    "format": "prettier --write \"{src,test}/**/*.ts\"",
-    "format:check": "prettier --check \"{src,test}/**/*.ts\"",
+    "lint": "eslint \"{src,test,eval}/**/*.ts\" --max-warnings 0",
+    "lint:fix": "eslint \"{src,test,eval}/**/*.ts\" --fix",
+    "format": "prettier --write \"{src,test,eval}/**/*.ts\"",
+    "format:check": "prettier --check \"{src,test,eval}/**/*.ts\"",
     "test": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js",
     "test:watch": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js --watch",
-    "test:e2e": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js --config ./test/jest-e2e.json"
+    "test:e2e": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js --config ./test/jest-e2e.json",
+    "eval:retrieval": "ts-node --transpile-only --project tsconfig.json eval/run-retrieval-eval.ts"
   },
   "jest": {
     "moduleFileExtensions": [
@@ -22,12 +23,16 @@
       "json",
       "ts"
     ],
-    "rootDir": "src",
+    "rootDir": ".",
     "testRegex": ".*\\.spec\\.ts$",
     "transform": {
       "^.+\\.(t|j)s$": "ts-jest"
     },
-    "testEnvironment": "node"
+    "testEnvironment": "node",
+    "roots": [
+      "<rootDir>/src",
+      "<rootDir>/eval"
+    ]
   },
   "dependencies": {
     "@elastic/elasticsearch": "^9.5.1",

@@ -39,3 +39,8 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm run test:e2e
+      - name: retrieval eval
+        run: npm run eval:retrieval
+        env:
+          EVAL_FAKE_OPENAI: '1'
+          EVAL_MIN_HYBRID_RECALL_AT_5: '0.75'
