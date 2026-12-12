@@ -1,8 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
   ParseFilePipe,
+  Param,
   Post,
   Query,
   UploadedFile,
@@ -11,6 +14,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { DocumentCatalogService } from './document-catalog.service';
 import { DocumentIngestionService } from './document-ingestion.service';
+import { DocumentIdParamDto } from './dto/document-id-param.dto';
 import { DocumentPageDto } from './dto/document-page.dto';
 import { IngestDocumentDto } from './dto/ingest-document.dto';
 import { IngestPdfDto } from './dto/ingest-pdf.dto';
@@ -29,6 +33,12 @@ export class DocumentsController {
   @Get()
   list(@Query() query: ListDocumentsQueryDto): Promise<DocumentPageDto> {
     return this.catalog.list(query);
+  }
+
+  @Delete(':documentId')
+  @HttpCode(204)
+  remove(@Param() params: DocumentIdParamDto): Promise<void> {
+    return this.catalog.remove(params.documentId);
   }
 
   @Post('markdown')

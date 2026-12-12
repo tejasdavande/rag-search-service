@@ -1,4 +1,4 @@
-import { ServiceUnavailableException } from '@nestjs/common';
+import { NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { errors } from '@elastic/elasticsearch';
 import { ChunkRepository } from '../chunks/chunk.repository';
 import { DocumentSummary } from '../chunks/document-summary';
@@ -16,11 +16,16 @@ function summary(documentId: string): DocumentSummary {
 
 describe('DocumentCatalogService', () => {
   let listDocuments: jest.Mock;
+  let deleteDocument: jest.Mock;
   let service: DocumentCatalogService;
 
   beforeEach(() => {
     listDocuments = jest.fn();
-    service = new DocumentCatalogService({ listDocuments } as unknown as ChunkRepository);
+    deleteDocument = jest.fn();
+    service = new DocumentCatalogService({
+      listDocuments,
+      deleteDocument,
+    } as unknown as ChunkRepository);
   });
 
   it('asks for one extra document and returns a cursor when there is a next page', async () => {
@@ -46,5 +51,24 @@ describe('DocumentCatalogService', () => {
     listDocuments.mockRejectedValue(new errors.ConnectionError('connect ECONNREFUSED'));
 
     await expect(service.list({ limit: 2 })).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+
+  it('deletes every chunk of a document', async () => {
+    deleteDocument.mockResolvedValue(7);
+
+    await expect(service.remove('abc')).resolves.toBeUndefined();
+    expect(deleteDocument).toHaveBeenCalledWith('abc');
+  });
+
+  it('answers 404 when the document has no chunks', async () => {
+    deleteDocument.mockResolvedValue(0);
+
+    await expect(service.remove('abc')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('answers 503 when elasticsearch fails to delete', async () => {
+    deleteDocument.mockRejectedValue(new errors.ConnectionError('connect ECONNREFUSED'));
+
+    await expect(service.remove('abc')).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 });

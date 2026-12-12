@@ -94,6 +94,8 @@ There's no separate document store. `GET /documents?limit=&after=` builds the li
 - Documents are sorted by `documentId`, not by date, so paging stays stable while documents are added.
 - `nextCursor` is the last `documentId` on the page, to pass back as `after`. It's `null` on the last page, because the query asks for one document more than `limit`.
 
+`DELETE /documents/:documentId` removes every chunk of a document in one delete-by-query with a refresh, so it's gone from search and from the list once the call returns. It answers 204, or 404 when no chunk matched. An ingest of the same source that's still running can write its chunks back after the delete.
+
 ### Search
 
 `POST /search` takes `{query, strategy?, mode?, limit?, rerank?}` and returns the best matching chunks with their document, heading path, content and score, plus `reranked` to say whether a reranker ordered them.
@@ -170,6 +172,7 @@ The e2e tests answer through `test/fake-openai.ts`, which also serves `/v1/chat/
 | POST   | `/documents/html`     | Ingests an HTML page `{source, title?, content}` as Markdown (see Ingestion). Same responses as `/documents/markdown`.                                                                                                                                                 |
 | POST   | `/documents/pdf`      | Ingests an uploaded PDF (multipart `file`, optional `source` and `title`) with a section per page (see Ingestion). 201 like the other ingest routes. 400 without a file, 413 over 20 MB, 422 for an unreadable PDF or one without text.                                |
 | GET    | `/documents`          | Lists indexed documents `?limit=&after=` (see Documents). 200 with `{documents, nextCursor}`. 400 on a bad `limit` or `after`, 503 when Elasticsearch is unavailable.
+| DELETE | `/documents/:id`      | Deletes a document's chunks (see Documents). 204, 404 when nothing is indexed under that id, 400 when the id isn't 32 lowercase hex characters, 503 when Elasticsearch is unavailable.
 | POST   | `/search`             | Searches chunks `{query, strategy?, mode?, limit?, rerank?}` (see Search). 200 with `{query, strategy, mode, reranked, results}`. 400 on a bad body, 502 when the query can't be embedded, 503 when Elasticsearch is unavailable.                                      |
 | POST   | `/answers`            | Answers a question `{question, strategy?, mode?, limit?, rerank?}` from the indexed documents (see Answers). 200 with `{question, answer, reranked, citations}`. 400 on a bad body, 502 when embedding or the chat model fails, 503 when Elasticsearch is unavailable. |
 | POST   | `/answers/stream`     | Same body as `/answers`, answered as server-sent events: `sources`, `delta` per piece of text, then `done` with the citations, or `error` if the model fails mid-answer (see Answers). Errors before the stream starts are JSON, as in `/answers`.                     |

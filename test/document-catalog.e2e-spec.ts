@@ -104,4 +104,39 @@ describe('Document catalog (e2e)', () => {
       await request(app.getHttpServer()).get(`/documents?${query}`).expect(400);
     }
   );
+
+  describe('delete', () => {
+    it('removes every chunk of a document and leaves the others alone', async () => {
+      const kept = await ingest('kept.md', 2);
+      const gone = await ingest('gone.md', 3);
+
+      await request(app.getHttpServer()).delete(`/documents/${gone.body.documentId}`).expect(204);
+
+      const listed = (await list('?limit=100')).documents.map((doc) => doc.documentId);
+      expect(listed).toContain(kept.body.documentId);
+      expect(listed).not.toContain(gone.body.documentId);
+
+      const search = await request(app.getHttpServer())
+        .post('/search')
+        .send({ query: 'text', mode: 'bm25', rerank: false, limit: 50 })
+        .expect(200);
+      const sources = search.body.results.map((result: { source: string }) => result.source);
+      expect(sources).not.toContain('gone.md');
+      expect(sources).toContain('kept.md');
+    });
+
+    it('answers 404 for a document that is not indexed, or not any more', async () => {
+      const res = await ingest('twice.md', 1);
+
+      await request(app.getHttpServer()).delete(`/documents/${res.body.documentId}`).expect(204);
+      await request(app.getHttpServer()).delete(`/documents/${res.body.documentId}`).expect(404);
+      await request(app.getHttpServer())
+        .delete(`/documents/${'0'.repeat(32)}`)
+        .expect(404);
+    });
+
+    it.each(['not-an-id', 'A'.repeat(32), '0'.repeat(31)])('answers 400 for %s', async (id) => {
+      await request(app.getHttpServer()).delete(`/documents/${id}`).expect(400);
+    });
+  });
 });

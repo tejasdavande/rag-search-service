@@ -64,6 +64,17 @@ export class ChunkRepository {
     });
   }
 
+  async deleteDocument(documentId: string): Promise<number> {
+    const result = await this.client.deleteByQuery({
+      index: this.alias,
+      refresh: true,
+      conflicts: 'proceed',
+      query: { term: { document_id: documentId } },
+    });
+
+    return result.deleted ?? 0;
+  }
+
   async listDocuments(size: number, after?: string): Promise<DocumentSummary[]> {
     const result = await this.client.search<StoredChunk, { documents: DocumentsAggregate }>({
       index: this.alias,
