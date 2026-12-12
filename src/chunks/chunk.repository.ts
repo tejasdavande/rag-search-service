@@ -4,6 +4,7 @@ import { Client, estypes } from '@elastic/elasticsearch';
 import { ChunkHit, StoredChunk } from './chunk-hit';
 import { CHUNK_STRATEGIES, ChunkRecord, ChunkStrategy } from './chunk-record';
 import { ChunkWriteError } from './chunk-write.error';
+import { DocumentSummary } from './document-summary';
 
 export const TEXT_SEARCH_FIELDS = ['title^2', 'heading_path^2', 'content'];
 export const MIN_NUM_CANDIDATES = 100;
@@ -63,6 +64,47 @@ export class ChunkRepository {
     });
   }
 
+  async listDocuments(size: number, after?: string): Promise<DocumentSummary[]> {
+    const result = await this.client.search<StoredChunk, { documents: DocumentsAggregate }>({
+      index: this.alias,
+      size: 0,
+      aggs: {
+        documents: {
+          composite: {
+            size,
+            sources: [{ document_id: { terms: { field: 'document_id' } } }],
+            ...(after ? { after: { document_id: after } } : {}),
+          },
+          aggs: {
+            latest: {
+              top_hits: {
+                size: 1,
+                sort: [{ created_at: 'desc' }],
+                _source: ['source', 'title', 'created_at'],
+              },
+            },
+            strategies: { terms: { field: 'strategy', size: CHUNK_STRATEGIES.length } },
+          },
+        },
+      },
+    });
+
+    return (result.aggregations?.documents.buckets ?? []).map((bucket) => {
+      const latest = bucket.latest.hits.hits[0]._source!;
+      const chunks = { fixed: 0, heading: 0 };
+      for (const { key, doc_count } of bucket.strategies.buckets) {
+        chunks[key] = doc_count;
+      }
+      return {
+        documentId: bucket.key.document_id,
+        source: latest.source,
+        title: latest.title,
+        chunks,
+        indexedAt: latest.created_at,
+      };
+    });
+  }
+
   async searchText(text: string, strategy: ChunkStrategy, size: number): Promise<ChunkHit[]> {
     const result = await this.client.search<StoredChunk>({
       index: this.alias,
@@ -95,6 +137,16 @@ export class ChunkRepository {
 
     return toHits(result.hits.hits);
   }
+}
+
+interface DocumentsAggregate {
+  buckets: {
+    key: { document_id: string };
+    latest: {
+      hits: { hits: { _source?: Pick<StoredChunk, 'source' | 'title' | 'created_at'> }[] };
+    };
+    strategies: { buckets: { key: ChunkStrategy; doc_count: number }[] };
+  }[];
 }
 
 function toHits(hits: estypes.SearchHit<StoredChunk>[]): ChunkHit[] {

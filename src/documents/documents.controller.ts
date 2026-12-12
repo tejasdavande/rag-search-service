@@ -1,22 +1,35 @@
 import {
   Body,
   Controller,
+  Get,
   ParseFilePipe,
   Post,
+  Query,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { DocumentCatalogService } from './document-catalog.service';
 import { DocumentIngestionService } from './document-ingestion.service';
+import { DocumentPageDto } from './dto/document-page.dto';
 import { IngestDocumentDto } from './dto/ingest-document.dto';
 import { IngestPdfDto } from './dto/ingest-pdf.dto';
 import { IngestedDocumentDto } from './dto/ingested-document.dto';
+import { ListDocumentsQueryDto } from './dto/list-documents-query.dto';
 
 export const MAX_PDF_BYTES = 20 * 1024 * 1024;
 
 @Controller('documents')
 export class DocumentsController {
-  constructor(private readonly ingestion: DocumentIngestionService) {}
+  constructor(
+    private readonly ingestion: DocumentIngestionService,
+    private readonly catalog: DocumentCatalogService
+  ) {}
+
+  @Get()
+  list(@Query() query: ListDocumentsQueryDto): Promise<DocumentPageDto> {
+    return this.catalog.list(query);
+  }
 
   @Post('markdown')
   ingestMarkdown(@Body() dto: IngestDocumentDto): Promise<IngestedDocumentDto> {
