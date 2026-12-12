@@ -42,6 +42,7 @@ describe('Chunk index (e2e)', () => {
   let client: Client;
   const alias = process.env.CHUNKS_INDEX!;
   const raceAlias = `${alias}-race`;
+  const readyAlias = `${alias}-ready`;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -55,7 +56,7 @@ describe('Chunk index (e2e)', () => {
 
   afterAll(async () => {
     await app.close();
-    await dropChunkIndexes(alias, raceAlias);
+    await dropChunkIndexes(alias, raceAlias, readyAlias);
   });
 
   it('puts a versioned index behind the alias as its write index', async () => {
@@ -122,6 +123,17 @@ describe('Chunk index (e2e)', () => {
 
     const aliases = await client.indices.getAlias({ name: raceAlias });
     expect(Object.keys(aliases)).toEqual([chunkIndexName(raceAlias)]);
+  });
+
+  it('can be searched as soon as setup returns, also for the instances that lost the race', async () => {
+    const services = Array.from({ length: 5 }, () => serviceFor(client, readyAlias, DIMENSIONS));
+
+    await Promise.all(
+      services.map(async (service) => {
+        await service.ensureIndex();
+        await client.search({ index: readyAlias, query: { match_all: {} } });
+      })
+    );
   });
 
   it('refuses an existing index built for different embedding dims', async () => {

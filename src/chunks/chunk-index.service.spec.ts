@@ -21,6 +21,7 @@ function mappingWithDims(dims: number) {
 
 describe('ChunkIndexService', () => {
   let indices: { existsAlias: jest.Mock; create: jest.Mock; getMapping: jest.Mock };
+  let cluster: { health: jest.Mock };
   let service: ChunkIndexService;
   let warn: jest.SpyInstance;
   let error: jest.SpyInstance;
@@ -31,10 +32,11 @@ describe('ChunkIndexService', () => {
       create: jest.fn().mockResolvedValue({}),
       getMapping: jest.fn().mockResolvedValue(mappingWithDims(1536)),
     };
+    cluster = { health: jest.fn().mockResolvedValue({ status: 'yellow', timed_out: false }) };
     const config = {
       getOrThrow: (key: string) => ({ CHUNKS_INDEX: 'chunks', EMBEDDING_DIMENSIONS: 1536 })[key],
     } as unknown as ConfigService;
-    service = new ChunkIndexService({ indices } as unknown as Client, config);
+    service = new ChunkIndexService({ indices, cluster } as unknown as Client, config);
     jest.spyOn(Logger.prototype, 'log').mockImplementation();
     warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
     error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
@@ -53,6 +55,7 @@ describe('ChunkIndexService', () => {
       expect.objectContaining({
         index: 'chunks-v1',
         aliases: { chunks: { is_write_index: true } },
+        settings: { number_of_shards: 1 },
         mappings: expect.objectContaining({ dynamic: 'strict' }),
       })
     );
@@ -77,6 +80,27 @@ describe('ChunkIndexService', () => {
     indices.create.mockRejectedValue(responseError(400, 'resource_already_exists_exception'));
 
     await expect(service.ensureIndex()).resolves.toBeUndefined();
+  });
+
+  it('waits for the shards to start, also after losing the create race', async () => {
+    indices.create.mockRejectedValue(responseError(400, 'resource_already_exists_exception'));
+
+    await service.ensureIndex();
+
+    expect(cluster.health).toHaveBeenCalledWith({
+      index: 'chunks',
+      wait_for_active_shards: 1,
+      timeout: '5s',
+    });
+  });
+
+  it('fails while the shards are still not started, so bootstrap retries', async () => {
+    cluster.health.mockResolvedValue({ status: 'red', timed_out: true });
+
+    await expect(service.ensureIndex()).rejects.toThrow(
+      'chunk index chunks is not ready yet (status red)'
+    );
+    expect(indices.getMapping).not.toHaveBeenCalled();
   });
 
   it('rejects an index whose embedding dims differ from the config', async () => {

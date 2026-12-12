@@ -40,7 +40,7 @@ The app reads and writes chunks through an alias, `CHUNKS_INDEX` (default `chunk
 - The mapping is `dynamic: strict`, so a document with an unknown field is rejected instead of silently widening the mapping.
 - Writes must use `require_alias: true`. Elasticsearch auto-creates a missing index on write with a guessed mapping (the embedding would become a plain float list), so a write to a wrong or missing alias has to fail instead.
 
-On boot the app creates the index and alias if the alias doesn't exist yet, in the background, so it still boots while Elasticsearch is down. It retries every 5s and warns once per outage. Several instances can start at once: the ones that lose the create race carry on. If the existing index has different embedding dims than `EMBEDDING_DIMENSIONS`, it logs an error and stops, because every write would fail. The fix is a new index, not a retry.
+On boot the app creates the index and alias if the alias doesn't exist yet, in the background, so it still boots while Elasticsearch is down. It retries every 5s and warns once per outage. Several instances can start at once: the ones that lose the create race carry on. Setup then waits (up to 5s per try) until the index's primary shard is active, because the losers would otherwise return while the winner's shard is still starting, and a search at that moment fails with `no_shard_available`. Cluster health reports a brand-new index as yellow before its primary is active, so the wait is on active shards, not on the status. The index is created with one primary shard. If the existing index has different embedding dims than `EMBEDDING_DIMENSIONS`, it logs an error and stops, because every write would fail. The fix is a new index, not a retry.
 
 ### Chunking
 

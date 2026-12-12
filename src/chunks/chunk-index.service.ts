@@ -5,6 +5,8 @@ import { ChunkIndexMismatchError } from './chunk-index-mismatch.error';
 import { chunkIndexName, chunkMappings } from './chunk-index.mapping';
 
 const RETRY_DELAY_MS = 5000;
+const PRIMARY_SHARDS = 1;
+const SHARD_WAIT_TIMEOUT = '5s';
 
 @Injectable()
 export class ChunkIndexService implements OnApplicationBootstrap, OnModuleDestroy {
@@ -36,6 +38,7 @@ export class ChunkIndexService implements OnApplicationBootstrap, OnModuleDestro
       await this.createIndex();
     }
 
+    await this.waitForShards();
     await this.checkDimensions();
   }
 
@@ -66,6 +69,7 @@ export class ChunkIndexService implements OnApplicationBootstrap, OnModuleDestro
       await this.client.indices.create({
         index,
         aliases: { [this.alias]: { is_write_index: true } },
+        settings: { number_of_shards: PRIMARY_SHARDS },
         mappings: chunkMappings(this.dimensions),
       });
       this.logger.log(`created chunk index ${index} behind alias ${this.alias}`);
@@ -73,6 +77,20 @@ export class ChunkIndexService implements OnApplicationBootstrap, OnModuleDestro
       if (!isAlreadyExists(error)) {
         throw error;
       }
+    }
+  }
+
+  // An instance that lost the create race gets here before the winner's primary has started, and a
+  // search then fails with no_shard_available. Health reports a new index as yellow even with no
+  // primary active, so wait for the primaries instead of the status.
+  private async waitForShards() {
+    const health = await this.client.cluster.health({
+      index: this.alias,
+      wait_for_active_shards: PRIMARY_SHARDS,
+      timeout: SHARD_WAIT_TIMEOUT,
+    });
+    if (health.timed_out) {
+      throw new Error(`chunk index ${this.alias} is not ready yet (status ${health.status})`);
     }
   }
 
